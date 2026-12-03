@@ -1315,34 +1315,70 @@
     f.contentWindow.postMessage({ tt: 'seating-state', view: { top: Math.max(0, -r.top), h: Math.min(innerHeight, r.bottom) - Math.max(0, r.top) } }, '*');
   }
   window.addEventListener('scroll', () => { if (route().page === 'seating') seatView(); }, { passive: true });
+  let seatDragN = 0;
+  const hasFiles = (e) => e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') >= 0;
+  window.addEventListener('dragenter', (e) => { if (route().page !== 'seating' || !hasFiles(e)) return; seatDragN++; const d = $('#seat-drop'); if (d) d.hidden = false; });
+  window.addEventListener('dragleave', () => { if (route().page !== 'seating') return; seatDragN = Math.max(0, seatDragN - 1); if (!seatDragN) { const d = $('#seat-drop'); if (d) d.hidden = true; } });
+  window.addEventListener('dragover', (e) => { if (route().page === 'seating' && hasFiles(e)) e.preventDefault(); });
+  window.addEventListener('drop', (e) => {
+    if (route().page !== 'seating' || !hasFiles(e)) return;
+    e.preventDefault(); seatDragN = 0; const d = $('#seat-drop'); if (d) d.hidden = true;
+    seatUpload(e.dataTransfer.files[0]);
+  });
   window.addEventListener('resize', () => { if (route().page === 'seating') seatView(); });
+  // Replacing the seating page: confirm, then show a status bar that stays until it's done (it can take ~30 s).
   function seatUpload(file) {
     if (!file) return;
+    if (SEAT.up && SEAT.up.status === 'uploading') { toast('An upload is already running', true); return; }
     if (!/\.html?$/i.test(file.name)) { toast('Choose the seating .html file', true); return; }
-    const r = new FileReader();
-    r.onload = async () => {
-      const html = String(r.result);
-      if (!/<html[\s>]/i.test(html)) { toast("That file doesn't look like a web page", true); return; }
-      toast('Uploading the seating page…', false, 'refresh');
-      inflight++;
-      try { await api('saveSeatingPage', { html }); SEAT.html = html; toast('Seating page updated'); render.keepScroll = true; render(); }
-      catch (e) { toast('Could not upload: ' + e.message, true); } finally { inflight--; }
-    };
-    r.readAsText(file);
+    if (file.size > 1800000) { toast('That file is too big (over 1.8 MB)', true); return; }
+    const kb = Math.max(1, Math.round(file.size / 1024)) + ' KB';
+    modal({
+      title: SEAT.html ? 'Replace the seating page?' : 'Upload the seating page?', submit: SEAT.html ? 'Replace' : 'Upload',
+      body: `<p style="margin:0"><b>${esc(file.name)}</b> <span class="muted">· ${kb}</span></p>
+        <p class="muted" style="margin:10px 0 0">${SEAT.html ? "Everyone's seats, drafts and previous plans are kept. Only the page's design and layout change." : 'Only managers and AEs can open it.'}</p>`,
+      onSubmit() {
+        const r = new FileReader();
+        r.onerror = () => { SEAT.up = { name: file.name, kb, status: 'error', msg: "Couldn't read the file" }; render.keepScroll = true; render(); };
+        r.onload = async () => {
+          const html = String(r.result);
+          if (!/<html[\s>]/i.test(html)) { SEAT.up = { name: file.name, kb, status: 'error', msg: "That file doesn't look like a web page" }; render.keepScroll = true; render(); return; }
+          SEAT.up = { name: file.name, kb, status: 'uploading', start: Date.now() };
+          render.keepScroll = true; render();
+          const tick = setInterval(() => { const el = $('#seat-up-time'); if (el && SEAT.up) el.textContent = Math.round((Date.now() - SEAT.up.start) / 1000) + ' s'; }, 1000);
+          inflight++;
+          try {
+            await api('saveSeatingPage', { html });
+            SEAT.html = html; SEAT.up = { name: file.name, kb, status: 'done' };
+            setTimeout(() => { if (SEAT.up && SEAT.up.status === 'done') { SEAT.up = null; if (route().page === 'seating') { const b = $('#seat-up'); if (b) b.remove(); } } }, 8000);
+          } catch (e) { SEAT.up = { name: file.name, kb, status: 'error', msg: e.message }; }
+          finally { clearInterval(tick); inflight--; if (route().page === 'seating') { render.keepScroll = true; render(); } }
+        };
+        r.readAsText(file);
+      },
+    });
   }
+  function seatUpBar() {
+    const u = SEAT.up; if (!u) return '';
+    if (u.status === 'uploading') return `<div class="seat-up" id="seat-up" role="status"><span class="spin-sm"></span><div class="grow"><b>Uploading ${esc(u.name)}</b> <span class="muted">· ${esc(u.kb)} · <span id="seat-up-time">0 s</span> · this can take up to 30 seconds, keep this page open</span><div class="seat-up-bar"><i></i></div></div></div>`;
+    if (u.status === 'done') return `<div class="seat-up ok" id="seat-up" role="status">${ic('check')}<div class="grow"><b>Seating page replaced</b> <span class="muted">· ${esc(u.name)} is now live for every manager and AE</span></div></div>`;
+    return `<div class="seat-up bad" id="seat-up" role="alert">${ic('info')}<div class="grow"><b>Upload failed</b> <span class="muted">· ${esc(u.name)}: ${esc(u.msg || 'unknown error')}</span></div><button class="btn btn-sm" data-act="seat-up-close">Dismiss</button></div>`;
+  }
+
   function pageSeating() {
     if (SEAT.html == null && !SEAT.loading && !SEAT.err) seatLoad();
-    const tools = `<div class="actions"><label class="btn btn-ghost">${ic('upload')}${SEAT.html ? 'Replace file' : 'Upload seating file'}<input type="file" id="seat-file" accept=".html,.htm,text/html" hidden></label></div>`;
+    const busyUp = SEAT.up && SEAT.up.status === 'uploading';
+    const tools = `<div class="actions"><label class="btn btn-ghost ${busyUp ? 'disabled' : ''}" title="Choose an .html file, or drop it anywhere on this page">${ic('upload')}${SEAT.html ? 'Replace file' : 'Upload seating file'}<input type="file" id="seat-file" accept=".html,.htm,text/html" hidden ${busyUp ? 'disabled' : ''}></label></div>`;
     let inner;
     if (SEAT.err) inner = `<section class="card"><div class="empty"><b>Couldn't load the seating plan</b>${esc(SEAT.err)}<div style="margin-top:12px"><button class="btn" data-act="seat-retry">Try again</button></div></div></section>`;
     else if (SEAT.html == null) inner = `<section class="card"><div class="empty"><span class="spin-sm"></span> Loading the seating plan…</div></section>`;
     else if (!SEAT.html) inner = `<section class="card"><div class="empty"><b>No seating plan yet</b>Upload the seating .html file. It's stored privately and only managers and AEs can open it.</div></section>`;
     else inner = `<div class="seat-wrap card"><iframe id="seat-frame" title="Office seating plan" sandbox="allow-scripts allow-popups" referrerpolicy="no-referrer"></iframe></div>`;
-    const body = `<div class="page-head"><div><h1>Seating plan</h1><p>Where everyone sits in the office. Changes and published plans are saved for all managers and AEs. VAs can't see this page.</p></div>${tools}</div>${inner}`;
+    const body = `<div class="page-head"><div><h1>Seating plan</h1><p>Where everyone sits in the office. Changes and published plans are saved for all managers and AEs. VAs can't see this page.</p></div>${tools}</div>${seatUpBar()}${inner}<div class="seat-drop" id="seat-drop" hidden><div>${ic('upload')}<b>Drop the seating .html file to replace the page</b></div></div>`;
     return {
       title: 'Seating plan', crumbs: '<b>Seating plan</b>', body,
       after() {
-        const fi = $('#seat-file'); if (fi) fi.addEventListener('change', () => seatUpload(fi.files[0]));
+        const fi = $('#seat-file'); if (fi) fi.addEventListener('change', () => { const f = fi.files[0]; fi.value = ''; seatUpload(f); }); // value reset: picking the same file again still works
         const f = $('#seat-frame'); if (f && SEAT.html) f.srcdoc = seatSrcdoc();
       },
     };
@@ -2424,6 +2460,7 @@
       case 'del-session': return deleteSession(id, el.dataset.day, el.dataset.manager);
       case 'tnote-new': return newTeamNote();
       case 'seat-retry': SEAT.err = ''; return seatLoad();
+      case 'seat-up-close': SEAT.up = null; render.keepScroll = true; return render();
       case 'cl-add': case 'cl-kpi': case 'cl-view': case 'cl-clear': case 'cl-close': case 'cl-dc': case 'cl-restore': case 'cl-del': return clAction(el.dataset.act, id);
       case 'b-addq': case 'b-delq': case 'b-up': case 'b-down': case 'b-states': case 'b-addsec': case 'b-delsec': case 'b-template': case 'b-save': return builderAction(el.dataset.act, el);
       case 'f-launch': return launchDialog(id);
