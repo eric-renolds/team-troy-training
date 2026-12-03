@@ -521,7 +521,7 @@ dialog.palette::backdrop { background: rgb(11 19 34 / .45); }
   .hero { padding: 20px; flex-direction: column; align-items: flex-start; }
   .hero .actions { margin-left: 0; }
   .tabbar {
-    display: grid; grid-template-columns: repeat(9, minmax(44px, 1fr)); overflow-x: auto; position: fixed; bottom: 0; left: 0; right: 0; z-index: 30;
+    display: grid; grid-template-columns: repeat(10, minmax(44px, 1fr)); overflow-x: auto; position: fixed; bottom: 0; left: 0; right: 0; z-index: 30;
     background: var(--surface); border-top: 1px solid var(--line); padding: 6px 4px calc(6px + env(safe-area-inset-bottom));
   }
   .tabbar a { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 11px; text-decoration: none; color: var(--muted); padding: 4px 0; font-weight: 500; }
@@ -853,3 +853,9 @@ button.cl-tag::after { content: ""; border: 4px solid transparent; border-top-co
 .page:has(.cl-table) { max-width: none; }
 .cl-in.date.blank:not(:focus):not(:hover)::-webkit-datetime-edit, .cl-in.date.blank:not(:focus):not(:hover)::-webkit-calendar-picker-indicator { opacity: .25; }
 .cl-note { min-width: 200px; }
+
+/* ---------- Seating plan ---------- */
+.page:has(#seat-frame) { max-width: none; }
+.seat-wrap { overflow: hidden; padding: 0; }
+#seat-frame { display: block; width: 100%; height: calc(100vh - 190px); min-height: 720px; border: 0; background: #eceff5; }
+@media (max-width: 760px) { #seat-frame { height: 1400px; } }

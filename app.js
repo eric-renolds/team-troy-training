@@ -46,6 +46,7 @@
     book: '<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z"/><path d="M4 20.5A2.5 2.5 0 0 0 6.5 23H20v-5"/><path d="M8 7.5h8M8 11h6"/>',
     download: '<path d="M12 4v11M7.5 10.5 12 15l4.5-4.5"/><path d="M4.5 19.5h15"/>',
     eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>',
+    seat: '<path d="M7 4h10v8H7z"/><path d="M5 12h14v3H5zM7 15v5M17 15v5"/>',
     upload: '<path d="M12 15V4M7.5 8.5 12 4l4.5 4.5"/><path d="M4.5 19.5h15"/>',
     logout: '<path d="M14 4h4.5A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5H14"/><path d="M10 16.5 5.5 12 10 7.5M5.5 12H15"/>',
     pin: '<path d="M9 3.5h6l-1 6.5 3.5 3.5h-11L10 10z"/><path d="M12 13.5v7"/>',
@@ -397,7 +398,7 @@
      or have a dialog open, so nothing you are in the middle of gets wiped. */
   const POLL_MS = 10000;
   let polling = false, pending = null;
-  const busy = () => { if ($('dialog[open]') || ui.formDirty || $('#cl-menu.on')) return true; if ($('#cl-panel.on') && $('#cl-panel').contains(document.activeElement) && document.activeElement.matches('input,textarea')) return true; const a = document.activeElement; return !!(a && a.matches && a.matches('#page input:not([type=radio]):not([type=checkbox]), #page textarea, #page select') && (a.value || '').length); };
+  const busy = () => { if ($('dialog[open]') || ui.formDirty || $('#cl-menu.on') || ($('#seat-frame') && route().page === 'seating')) return true; if ($('#cl-panel.on') && $('#cl-panel').contains(document.activeElement) && document.activeElement.matches('input,textarea')) return true; const a = document.activeElement; return !!(a && a.matches && a.matches('#page input:not([type=radio]):not([type=checkbox]), #page textarea, #page select') && (a.value || '').length); };
   async function poll(force) {
     if (DEMO || !TOKEN || !ME || !DB || polling || inflight) return;
     if (document.hidden && !force) return;
@@ -408,6 +409,7 @@
       const j = await api('getAll');
       if (inflight) return; // our own save is still going; the next check picks everything up
       pending = { data: normalise(j.data), rev: j.rev || null };
+      if (route().page === 'seating' && pending.data.seating) seatPushState(pending.data.seating);
       applyPending();
     } catch (err) {
     } finally { polling = false; }
@@ -448,6 +450,7 @@
     { id: 'notes', href: '#/notes', label: 'Team notes', icon: 'chat', short: 'Notes' },
     { id: 'guides', href: '#/guides', label: 'Guidebooks', icon: 'book', short: 'Guides' },
     { id: 'clients', href: '#/clients', label: 'Clients', icon: 'briefcase' },
+    { id: 'seating', href: '#/seating', label: 'Seating plan', icon: 'seat', short: 'Seating' },
     { id: 'forms', href: '#/forms', label: 'Forms', icon: 'note' },
   ];
   function route() {
@@ -494,7 +497,7 @@
     derive();
     const r = route();
     if (r.page !== 'notes') ui.notesNew = null;
-    const pages = { home: pageHome, team: pageTeam, va: pageVA, training: pageTraining, matrix: pageMatrix, notes: pageNotes, guides: pageGuides, clients: pageClients, forms: pageForms, users: pageUsers, settings: pageSettings };
+    const pages = { home: pageHome, team: pageTeam, va: pageVA, training: pageTraining, matrix: pageMatrix, notes: pageNotes, guides: pageGuides, clients: pageClients, seating: pageSeating, forms: pageForms, users: pageUsers, settings: pageSettings };
     const fn = pages[r.page] || pageHome;
     const out = fn(r);
     const y = window.scrollY;
@@ -1145,6 +1148,101 @@
     uploading = false; window.removeEventListener('beforeunload', leaveGuard);
     panel.finish(done, failed, skipped);
     if (done) { await load().catch(() => {}); render(); }
+  }
+
+  /* ------------------------------------------------------------------ Seating plan (managers & AEs only)
+     The office seating tool is an HTML page kept in the private sheet (never in the public site files).
+     It runs inside a sandboxed frame. Its own "save" hook (window.claude.use('db')) is pointed at the
+     portal, so seat changes, drafts and published plans are saved for every manager. */
+  const SEAT = { html: null, store: null, loading: false, err: '' };
+  const SEAT_SHIM = `<script>(function(){
+    var state = window.__SEAT_STATE || {}, subs = {}, cols = {};
+    function post(m){ parent.postMessage(Object.assign({ tt: 'seating' }, m), '*'); }
+    function snap(v){ return { exists: v != null, data: function(){ return v == null ? undefined : JSON.parse(JSON.stringify(v)); } }; }
+    function colDocs(name){ return Object.keys(state).filter(function(k){ return k.indexOf(name + '/') === 0 && state[k]; })
+      .map(function(k){ var v = state[k]; return { id: k.slice(name.length + 1), data: function(){ return JSON.parse(JSON.stringify(v)); }, at: +v.at || 0 }; })
+      .sort(function(a, b){ return b.at - a.at; }); }
+    function fire(){
+      Object.keys(subs).forEach(function(p){ subs[p].forEach(function(cb){ try { cb(snap(state[p])); } catch(e){} }); });
+      Object.keys(cols).forEach(function(n){ cols[n].forEach(function(c){ try { c.cb({ docs: colDocs(n).slice(0, c.limit) }); } catch(e){} }); });
+    }
+    window.addEventListener('message', function(e){ if (e.source === parent && e.data && e.data.tt === 'seating-state') { state = e.data.state || {}; fire(); } });
+    var db = {
+      doc: function(path){ return {
+        set: function(v){ state[path] = JSON.parse(JSON.stringify(v)); post({ op: 'set', key: path, value: v }); return Promise.resolve(); },
+        get: function(){ return Promise.resolve(snap(state[path])); },
+        onSnapshot: function(cb){ (subs[path] = subs[path] || []).push(cb); setTimeout(function(){ cb(snap(state[path])); }, 0); return function(){}; }
+      }; },
+      collection: function(name){ var q = { limit: 1000 }; var api = {
+        add: function(v){ var id = 'h' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); state[name + '/' + id] = JSON.parse(JSON.stringify(v));
+          post({ op: 'set', key: name + '/' + id, value: v }); setTimeout(fire, 0); return Promise.resolve({ id: id }); },
+        orderBy: function(){ return api; }, limit: function(n){ q.limit = n; return api; },
+        onSnapshot: function(cb){ var c = { cb: cb, limit: q.limit }; (cols[name] = cols[name] || []).push(c); setTimeout(function(){ cb({ docs: colDocs(name).slice(0, c.limit) }); }, 0); return function(){}; }
+      }; return api; }
+    };
+    window.claude = { use: function(k){ return k === 'db' ? db : null; } };
+  })();<\/script>`;
+  const seatEsc = (json) => JSON.stringify(json).replace(/</g, '\\u003c');
+  function seatSrcdoc() {
+    const inject = `<script>window.__SEAT_STATE = ${seatEsc(SEAT.store || {})};<\/script>${SEAT_SHIM}`;
+    const h = SEAT.html;
+    const i = h.search(/<script[\s>]/i); // before the page's own scripts (the importmap must stay first among them, so put ours in <head>)
+    const head = h.search(/<\/head>/i);
+    return head >= 0 && (i < 0 || head < i) ? h.slice(0, head) + inject + h.slice(head) : i >= 0 ? h.slice(0, i) + inject + h.slice(i) : inject + h;
+  }
+  async function seatLoad() {
+    if (SEAT.loading) return; SEAT.loading = true; SEAT.err = '';
+    try { const j = await api('getSeatingPage'); SEAT.html = j.html || ''; SEAT.store = j.store || {}; }
+    catch (e) { SEAT.err = e.message; }
+    finally { SEAT.loading = false; if (route().page === 'seating') { render.keepScroll = true; render(); } }
+  }
+  window.addEventListener('message', (e) => {
+    const f = $('#seat-frame');
+    if (!f || e.source !== f.contentWindow || !e.data || e.data.tt !== 'seating' || e.data.op !== 'set') return;
+    const { key, value } = e.data;
+    if (!/^[\w./-]{1,120}$/.test(String(key))) return;
+    SEAT.store = Object.assign({}, SEAT.store, { [key]: value });
+    clearTimeout(seatLoad['t' + key]);
+    seatLoad['t' + key] = setTimeout(async () => {
+      inflight++;
+      try { await api('saveSeating', { key, value }); } catch (err) { toast('Seating not saved: ' + err.message, true); } finally { inflight--; }
+    }, 600);
+  });
+  function seatPushState(store) { // another manager changed the seating: pass it into the open page
+    if (!store) return;
+    SEAT.store = store;
+    const f = $('#seat-frame'); if (f && f.contentWindow) f.contentWindow.postMessage({ tt: 'seating-state', state: store }, '*');
+  }
+  function seatUpload(file) {
+    if (!file) return;
+    if (!/\.html?$/i.test(file.name)) { toast('Choose the seating .html file', true); return; }
+    const r = new FileReader();
+    r.onload = async () => {
+      const html = String(r.result);
+      if (!/<html[\s>]/i.test(html)) { toast("That file doesn't look like a web page", true); return; }
+      toast('Uploading the seating page…', false, 'refresh');
+      inflight++;
+      try { await api('saveSeatingPage', { html }); SEAT.html = html; toast('Seating page updated'); render.keepScroll = true; render(); }
+      catch (e) { toast('Could not upload: ' + e.message, true); } finally { inflight--; }
+    };
+    r.readAsText(file);
+  }
+  function pageSeating() {
+    if (SEAT.html == null && !SEAT.loading && !SEAT.err) seatLoad();
+    const tools = `<div class="actions"><label class="btn btn-ghost">${ic('upload')}${SEAT.html ? 'Replace file' : 'Upload seating file'}<input type="file" id="seat-file" accept=".html,.htm,text/html" hidden></label></div>`;
+    let inner;
+    if (SEAT.err) inner = `<section class="card"><div class="empty"><b>Couldn't load the seating plan</b>${esc(SEAT.err)}<div style="margin-top:12px"><button class="btn" data-act="seat-retry">Try again</button></div></div></section>`;
+    else if (SEAT.html == null) inner = `<section class="card"><div class="empty"><span class="spin-sm"></span> Loading the seating plan…</div></section>`;
+    else if (!SEAT.html) inner = `<section class="card"><div class="empty"><b>No seating plan yet</b>Upload the seating .html file. It's stored privately and only managers and AEs can open it.</div></section>`;
+    else inner = `<div class="seat-wrap card"><iframe id="seat-frame" title="Office seating plan" sandbox="allow-scripts allow-popups" referrerpolicy="no-referrer"></iframe></div>`;
+    const body = `<div class="page-head"><div><h1>Seating plan</h1><p>Where everyone sits in the office. Changes and published plans are saved for all managers and AEs. VAs can't see this page.</p></div>${tools}</div>${inner}`;
+    return {
+      title: 'Seating plan', crumbs: '<b>Seating plan</b>', body,
+      after() {
+        const fi = $('#seat-file'); if (fi) fi.addEventListener('change', () => seatUpload(fi.files[0]));
+        const f = $('#seat-frame'); if (f && SEAT.html) f.srcdoc = seatSrcdoc();
+      },
+    };
   }
 
   /* ------------------------------------------------------------------ Clients (managers & AEs only)
@@ -2138,7 +2236,7 @@
     d.innerHTML = `<div class="palette-input">${ic('search')}<input type="text" placeholder="Search VAs, pages or actions…" aria-label="Search" autocomplete="off"></div><ul class="palette-list" role="listbox"></ul>`;
     document.body.appendChild(d);
     const input = $('input', d), list = $('ul', d);
-    const pages = [['Home', '#/'], ['Team', '#/team'], ['Training', '#/training'], ['Trainers', '#/training/trainers'], ['Skill matrix', '#/matrix'], ['Team notes', '#/notes'], ['Guidebooks', '#/guides'], ['Clients', '#/clients'], ['Forms', '#/forms'], ['Users', '#/users'], ['Settings', '#/settings']];
+    const pages = [['Home', '#/'], ['Team', '#/team'], ['Training', '#/training'], ['Trainers', '#/training/trainers'], ['Skill matrix', '#/matrix'], ['Team notes', '#/notes'], ['Guidebooks', '#/guides'], ['Clients', '#/clients'], ['Seating plan', '#/seating'], ['Forms', '#/forms'], ['Users', '#/users'], ['Settings', '#/settings']];
     const actions = [['Rate a VA', () => rateDialog()], ['New training', () => trainingDialog({})], ['Add VA', () => personDialog()], ['Post a team note', () => newTeamNote()]];
     let items = [], sel = 0;
     const draw = () => {
@@ -2222,6 +2320,7 @@
       case 'del-rating': return deleteSkillRating(id, el.dataset.skill);
       case 'del-session': return deleteSession(id, el.dataset.day, el.dataset.manager);
       case 'tnote-new': return newTeamNote();
+      case 'seat-retry': SEAT.err = ''; return seatLoad();
       case 'cl-add': case 'cl-kpi': case 'cl-view': case 'cl-clear': case 'cl-close': case 'cl-dc': case 'cl-restore': case 'cl-del': return clAction(el.dataset.act, id);
       case 'b-addq': case 'b-delq': case 'b-up': case 'b-down': case 'b-states': case 'b-addsec': case 'b-delsec': case 'b-template': case 'b-save': return builderAction(el.dataset.act, el);
       case 'f-launch': return launchDialog(id);

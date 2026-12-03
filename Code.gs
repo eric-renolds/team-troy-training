@@ -26,6 +26,7 @@ function ss_() { return SpreadsheetApp.openById(SHEET_ID); }
 
 const TABS = {
   team: { name: 'VA Team', headers: ['ID', 'Name', 'Role', 'Account', 'Start', 'Active', 'Email', 'AE ID'] },
+  seating: { name: 'Seating', headers: ['Key', 'Value', 'Updated', 'By'] },
   clients: { name: 'Clients', headers: ['ID', 'VA ID', 'Client', 'Span', 'Shift', 'Status', 'Payment', 'Amount', 'Invoice Date', 'Paid Till', 'Review Link', 'Invoice Link', 'Phone', 'Email', 'State', 'Tools', 'Business', 'Signed Up', 'DC Reason', 'Notes', 'History', 'Created', 'Updated'] },
   skills: { name: 'Skill List', headers: ['Skill', 'Category', 'Active'] },
   ratings: { name: 'Skill Ratings', headers: ['Timestamp', 'Person ID', 'Person', 'Skill', 'Score', 'Manager', 'Note'] },
@@ -159,6 +160,9 @@ function doPost(e) {
         case 'saveClient': result = saveClient_(req.client || {}, me); break;
         case 'saveClients': result = (req.clients || []).map((c) => saveClient_(c, me)); break;
         case 'addClientNote': addClientNote_(req.id, req.text, me); break;
+        case 'getSeatingPage': return json_({ ok: true, html: readSeatingHtml_(), store: readSeatingStore_(), rev: rev_() });
+        case 'saveSeating': saveSeating_(req.key, req.value, me); break;
+        case 'saveSeatingPage': saveSeatingHtml_(req.html, me); break;
         case 'deleteClient': deleteWhere_('clients', 'ID', req.id); break;
         case 'deleteForm': deleteWhere_('responses', 'Form ID', req.id); deleteWhere_('forms', 'ID', req.id); break;
         case 'savePerson': upsert_('team', 'ID', personRow_(req.person)); break;
@@ -300,6 +304,7 @@ function getAll_() {
   return {
     people: team.map((p) => ({ id: p.ID, name: p.Name, role: p.Role || 'VA', account: p.Account, start: p.Start, active: String(p.Active || 'Y').toUpperCase() === 'N' ? 'N' : 'Y', email: normEmail_(p.Email), ae: p['AE ID'] || '' })),
     clients: readClients_(),
+    seating: readSeatingStore_(),
     skills: read_('skills').map((s) => ({ name: s.Skill, category: s.Category || 'Other', active: String(s.Active || 'Y').toUpperCase() === 'N' ? 'N' : 'Y' })),
     ratings: read_('ratings').map((r) => ({ ts: r.Timestamp, personId: r['Person ID'], skill: r.Skill, score: Number(r.Score), manager: r.Manager, note: r.Note })),
     training: read_('training').map((t) => ({ id: t.ID, traineeId: t['Trainee ID'], trainerId: t['Trainer ID'], skills: String(t.Skills || '').split(/\s*;\s*/).filter(String), target: Number(t.Target) || 8, start: t.Start, due: t.Due, status: t.Status || 'Planned', notes: t.Notes, created: t.Created, updated: t.Updated })),
@@ -799,4 +804,43 @@ function addClientNote_(id, text, me) {
   if (!text) throw new Error('Write a note first');
   c.notes = [{ t: text.slice(0, 2000), by: me.name, at: new Date().toISOString() }].concat(c.notes || []);
   writeClient_(c);
+}
+
+/* ============================== seating plan ============================== */
+// Managers and AEs only. The seating page (an HTML file) is kept in the private sheet, split into
+// chunks because one cell holds at most 50,000 characters. The page's own saves (seat names, roles,
+// plan drafts and published plans) are stored as key/value rows next to it. VAs never get any of this.
+const SEAT_CHUNK = 40000;
+function readSeatingRows_() { return read_('seating'); }
+function readSeatingHtml_() {
+  return readSeatingRows_().filter((r) => /^html#\d+$/.test(r.Key))
+    .sort((a, b) => Number(a.Key.split('#')[1]) - Number(b.Key.split('#')[1])).map((r) => String(r.Value)).join('');
+}
+function readSeatingStore_() {
+  const o = {};
+  readSeatingRows_().forEach((r) => { if (!/^html#/.test(r.Key)) o[r.Key] = parseJson_(r.Value, null); });
+  return o;
+}
+function seatingSheet_() {
+  const sh = sheet_('seating');
+  sh.getRange(1, 1, sh.getMaxRows(), TABS.seating.headers.length).setNumberFormat('@');
+  return sh;
+}
+function saveSeating_(key, value, me) {
+  key = String(key || '');
+  if (!/^[\w./-]{1,120}$/.test(key) || /^html#/.test(key)) throw new Error('Bad seating key');
+  const json = JSON.stringify(value == null ? null : value);
+  if (json.length > SEAT_CHUNK) throw new Error('That seating plan is too big to save');
+  seatingSheet_();
+  upsert_('seating', 'Key', { Key: key, Value: json, Updated: new Date().toISOString(), By: me.name });
+}
+function saveSeatingHtml_(html, me) {
+  html = String(html || '');
+  if (!/<html[\s>]/i.test(html) || html.length > 2000000) throw new Error('Choose the seating .html file');
+  seatingSheet_();
+  const sh = sheet_('seating'), last = sh.getLastRow();
+  if (last > 1) { const keys = sh.getRange(2, 1, last - 1, 1).getValues(); for (let i = keys.length - 1; i >= 0; i--) if (/^html#/.test(String(keys[i][0]))) sh.deleteRow(i + 2); }
+  const now = new Date().toISOString(), rows = [];
+  for (let i = 0; i * SEAT_CHUNK < html.length; i++) rows.push(['html#' + i, html.slice(i * SEAT_CHUNK, (i + 1) * SEAT_CHUNK), now, me.name]);
+  sh.getRange(sh.getLastRow() + 1, 1, rows.length, 4).setValues(rows);
 }
