@@ -859,3 +859,11 @@ button.cl-tag::after { content: ""; border: 4px solid transparent; border-top-co
 .seat-wrap { overflow: hidden; padding: 0; }
 #seat-frame { display: block; width: 100%; height: calc(100vh - 190px); min-height: 720px; border: 0; background: #eceff5; }
 @media (max-width: 760px) { #seat-frame { height: 1400px; } }
+
+/* ---------- New team note popup ---------- */
+.np-note { display: flex; gap: 12px; align-items: flex-start; }
+.np-meta { font-size: 13.5px; margin-bottom: 6px; }
+.np-text { white-space: pre-wrap; line-height: 1.55; max-height: 50vh; overflow: auto; padding: 12px 14px; background: var(--surface-2); border-radius: 10px; }
+.np-pager { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 4px; }
+.np-pager .btn:disabled { opacity: .4; cursor: default; }
+.np-all { font-size: 13px; color: var(--info); text-decoration: none; }

@@ -34,6 +34,7 @@ const TABS = {
   notes: { name: 'Work Notes', headers: ['ID', 'Person ID', 'Person', 'Date', 'Type', 'Note', 'Manager'] },
   settings: { name: 'Portal Settings', headers: ['Key', 'Value'] },
   managers: { name: 'Managers', headers: ['Name', 'Email', 'Added', 'Added by'] },
+  noteReads: { name: 'Note Reads', headers: ['Email', 'Name', 'Read Until', 'Updated'] },
   teamNotes: { name: 'Team Notes', headers: ['ID', 'Date', 'Manager', 'Note', 'Pinned', 'Edited'] },
   forms: { name: 'Forms', headers: ['ID', 'Title', 'Description', 'Schema', 'Status', 'Audience', 'Due', 'Created', 'Created by', 'Launched', 'Updated'] },
   responses: { name: 'Form Responses', headers: ['ID', 'Form ID', 'Person ID', 'Person', 'Answers', 'Submitted', 'Updated'] },
@@ -145,7 +146,8 @@ function doPost(e) {
       }
       return json_({ ok: false, error: "You don't have permission to do that.", code: 'forbidden' });
     }
-    if (req.action === 'getAll') { ensureScale10_(); migrateManagers_(); return json_({ ok: true, data: getAll_(), rev: rev_(), me: me }); }
+    if (req.action === 'getAll') { ensureScale10_(); migrateManagers_(); const data = getAll_(); data.notesReadAt = notesReadAt_(me); return json_({ ok: true, data: data, rev: rev_(), me: me }); }
+    if (req.action === 'markNotesRead') { setNotesRead_(me, req.at); return json_({ ok: true }); }
     if (req.action === 'rev') return json_({ ok: true, rev: rev_() });
     if (req.action === 'getDoc') return json_({ ok: true, doc: getDoc_(req.id, me) });
     const lock = LockService.getScriptLock();
@@ -843,4 +845,37 @@ function saveSeatingHtml_(html, me) {
   const now = new Date().toISOString(), rows = [];
   for (let i = 0; i * SEAT_CHUNK < html.length; i++) rows.push(['html#' + i, html.slice(i * SEAT_CHUNK, (i + 1) * SEAT_CHUNK), now, me.name]);
   sh.getRange(sh.getLastRow() + 1, 1, rows.length, 4).setValues(rows);
+}
+
+/* ============================== new-note popups ============================== */
+// Each manager/AE has a "read until" time. Team notes by someone else posted after it pop up when
+// they open the portal. The first time someone is seen, everything already posted counts as read.
+function notesReadAt_(me) {
+  const key = normEmail_(me.email) || me.name;
+  const row = read_('noteReads').find((r) => (normEmail_(r.Email) || r.Name) === key);
+  if (row && row['Read Until']) return String(row['Read Until']);
+  const now = new Date().toISOString();
+  setNotesRead_(me, now);
+  return now;
+}
+function setNotesRead_(me, at) {
+  const t = new Date(at || Date.now());
+  if (isNaN(t)) throw new Error('Bad time');
+  const key = normEmail_(me.email) || me.name, lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const sh = sheet_('noteReads'), last = sh.getLastRow();
+    sh.getRange(1, 1, sh.getMaxRows(), 4).setNumberFormat('@');
+    const row = [key, me.name, t.toISOString(), new Date().toISOString()];
+    if (last > 1) {
+      const keys = sh.getRange(2, 1, last - 1, 1).getValues().map((r) => String(r[0]));
+      const i = keys.indexOf(key);
+      if (i >= 0) {
+        const cur = new Date(sh.getRange(i + 2, 3).getValue());
+        if (!isNaN(cur) && cur > t) row[2] = cur.toISOString(); // never move it backwards
+        sh.getRange(i + 2, 1, 1, 4).setValues([row]); return;
+      }
+    }
+    sh.appendRow(row);
+  } finally { lock.releaseLock(); }
 }

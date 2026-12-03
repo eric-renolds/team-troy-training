@@ -507,6 +507,7 @@
     if (ui.clOpen) { if (r.page === 'clients') clPanelRefresh(); else clPanelClose(true); }
     if (render.keepScroll) window.scrollTo(0, y); else window.scrollTo(0, 0);
     render.keepScroll = true;
+    setTimeout(notePopupCheck, 400);
   }
   window.addEventListener('hashchange', () => { render.keepScroll = false; render(); });
 
@@ -1148,6 +1149,53 @@
     uploading = false; window.removeEventListener('beforeunload', leaveGuard);
     panel.finish(done, failed, skipped);
     if (done) { await load().catch(() => {}); render(); }
+  }
+
+  /* ------------------------------------------------------------------ New team notes popup
+     Notes other managers/AEs posted since you last read them pop up when you open the portal
+     (and when one arrives while it's open). Closing the popup marks them read on every device. */
+  const noteTs = (n) => +new Date(n.ts) || 0;
+  function popupNotes() {
+    if (!DB || DB.va || !ME || !DB.notesReadAt) return [];
+    const since = +new Date(DB.notesReadAt) || 0, seen = ui.notesSeen || (ui.notesSeen = new Set());
+    return (DB.teamNotes || []).filter((n) => n.manager !== ME && noteTs(n) > since && !seen.has(n.id)).sort((a, b) => noteTs(a) - noteTs(b));
+  }
+  function notePopupCheck() {
+    if (ui.notePopupOpen || $('dialog[open]')) return;
+    const list = popupNotes(); if (!list.length) return;
+    ui.notePopupOpen = true;
+    let i = 0;
+    const when = (n) => fmt(n.ts, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+    const one = (n) => `<div class="np-note">${avatar({ id: 'm', name: n.manager })}<div class="grow"><div class="np-meta"><b>${esc(n.manager || 'A manager')}</b> <span class="muted">· ${esc(when(n))}</span>${n.pinned ? ' <span class="pill plain tone-accent">Pinned</span>' : ''}</div><div class="np-text">${esc(n.text)}</div></div></div>`;
+    modal({
+      title: list.length === 1 ? 'New team note' : `${list.length} new team notes`,
+      sub: 'Posted since you last opened the portal', submit: 'Got it',
+      body: `<div id="np-body"></div>${list.length > 1 ? `<div class="np-pager"><button type="button" class="btn btn-sm" data-np="-1">${ic('chevron').replace('<svg', '<svg style="transform:rotate(180deg)"')}Previous</button><span class="muted" id="np-count"></span><button type="button" class="btn btn-sm" data-np="1">Next${ic('chevron')}</button></div>` : ''}
+        <a href="#/notes" class="np-all" data-np-all>Open Team notes</a>`,
+      onSubmit() {},
+      onMount(d) {
+        const cancel = d.querySelector('.modal-foot .btn[data-close]'); if (cancel) cancel.remove();
+        const paint = () => {
+          $('#np-body', d).innerHTML = one(list[i]);
+          const c = $('#np-count', d); if (c) c.textContent = `${i + 1} of ${list.length}`;
+          $$('[data-np]', d).forEach((b) => (b.disabled = (b.dataset.np === '-1' && i === 0) || (b.dataset.np === '1' && i === list.length - 1)));
+          const ok = d.querySelector('.modal-foot .btn-primary'); if (ok) ok.textContent = i < list.length - 1 ? 'Mark all read' : 'Got it';
+        };
+        $$('[data-np]', d).forEach((b) => b.addEventListener('click', () => { i = Math.max(0, Math.min(list.length - 1, i + Number(b.dataset.np))); paint(); }));
+        d.querySelector('[data-np-all]').addEventListener('click', () => d.close());
+        paint();
+        d.addEventListener('close', () => {
+          ui.notePopupOpen = false;
+          list.forEach((n) => ui.notesSeen.add(n.id));
+          const at = new Date(Math.max(+new Date(DB.notesReadAt) || 0, ...list.map(noteTs))).toISOString();
+          DB.notesReadAt = at;
+          const newest = list.map((n) => String(n.ts)).sort().pop(); if (newest > (store.get(seenKey()) || '')) store.set(seenKey(), newest); // clears the sidebar count too
+          render.keepScroll = true; if (!$('dialog[open]')) render();
+          if (!DEMO) api('markNotesRead', { at }).catch(() => {});
+          setTimeout(notePopupCheck, 300); // anything that arrived meanwhile
+        });
+      },
+    });
   }
 
   /* ------------------------------------------------------------------ Seating plan (managers & AEs only)
