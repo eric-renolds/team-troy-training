@@ -1229,6 +1229,12 @@
       }; return api; }
     };
     window.claude = { use: function(k){ return k === 'db' ? db : null; } };
+    // Tell the portal how tall the page is, so the frame grows to fit it (no scrolling inside a box).
+    function measure(){ var a = document.querySelector('.app') || document.body, h = 0;
+      Array.prototype.forEach.call(a.children, function(c){ if (c.offsetParent !== null || c.getClientRects().length) h = Math.max(h, c.getBoundingClientRect().bottom); });
+      post({ op: 'height', h: Math.ceil(h + 24 + window.scrollY) }); }
+    window.addEventListener('load', function(){ measure(); if (window.ResizeObserver) { var ro = new ResizeObserver(measure); ro.observe(document.body); Array.prototype.forEach.call((document.querySelector('.app') || document.body).children, function(c){ ro.observe(c); }); } });
+    window.addEventListener('resize', measure); setInterval(measure, 1500);
   })();<\/script>`;
   const seatEsc = (json) => JSON.stringify(json).replace(/</g, '\\u003c');
   function seatSrcdoc() {
@@ -1246,7 +1252,9 @@
   }
   window.addEventListener('message', (e) => {
     const f = $('#seat-frame');
-    if (!f || e.source !== f.contentWindow || !e.data || e.data.tt !== 'seating' || e.data.op !== 'set') return;
+    if (!f || e.source !== f.contentWindow || !e.data || e.data.tt !== 'seating') return;
+    if (e.data.op === 'height') { const h = Math.max(600, Math.min(4000, Number(e.data.h) || 0)); if (Math.abs(f.offsetHeight - h) > 4) f.style.height = h + 'px'; return; }
+    if (e.data.op !== 'set') return;
     const { key, value } = e.data;
     if (!/^[\w./-]{1,120}$/.test(String(key))) return;
     SEAT.store = Object.assign({}, SEAT.store, { [key]: value });
