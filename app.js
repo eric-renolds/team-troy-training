@@ -409,7 +409,7 @@
       const j = await api('getAll');
       if (inflight) return; // our own save is still going; the next check picks everything up
       pending = { data: normalise(j.data), rev: j.rev || null };
-      if (route().page === 'seating' && pending.data.seating) seatPushState(pending.data.seating);
+      if (route().page === 'seating' && pending.data.seating) seatPushState(pending.data.seating, pending.data);
       applyPending();
     } catch (err) {
     } finally { polling = false; }
@@ -1210,11 +1210,19 @@
     function colDocs(name){ return Object.keys(state).filter(function(k){ return k.indexOf(name + '/') === 0 && state[k]; })
       .map(function(k){ var v = state[k]; return { id: k.slice(name.length + 1), data: function(){ return JSON.parse(JSON.stringify(v)); }, at: +v.at || 0 }; })
       .sort(function(a, b){ return b.at - a.at; }); }
+    function fireCols(){ Object.keys(cols).forEach(function(n){ cols[n].forEach(function(c){ try { c.cb({ docs: colDocs(n).slice(0, c.limit) }); } catch(e){} }); }); }
     function fire(){
       Object.keys(subs).forEach(function(p){ subs[p].forEach(function(cb){ try { cb(snap(state[p])); } catch(e){} }); });
-      Object.keys(cols).forEach(function(n){ cols[n].forEach(function(c){ try { c.cb({ docs: colDocs(n).slice(0, c.limit) }); } catch(e){} }); });
+      fireCols();
     }
-    window.addEventListener('message', function(e){ if (e.source === parent && e.data && e.data.tt === 'seating-state') { state = e.data.state || {}; fire(); } });
+    var P = window.__SEAT_PORTAL || {};
+    window.SeatPortal = { me: P.me || '', roster: P.roster || [], note: function(text){ post({ op: 'note', text: String(text || '').slice(0, 4000) }); } };
+    window.addEventListener('message', function(e){
+      if (e.source !== parent || !e.data || e.data.tt !== 'seating-state') return;
+      if (e.data.view) { window.SeatPortal.view = e.data.view; return; }
+      if (e.data.roster) { window.SeatPortal.roster = e.data.roster; window.dispatchEvent(new Event('seat-roster')); }
+      if (e.data.state) { state = e.data.state; fire(); }
+    });
     var db = {
       doc: function(path){ return {
         set: function(v){ state[path] = JSON.parse(JSON.stringify(v)); post({ op: 'set', key: path, value: v }); return Promise.resolve(); },
@@ -1223,7 +1231,7 @@
       }; },
       collection: function(name){ var q = { limit: 1000 }; var api = {
         add: function(v){ var id = 'h' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); state[name + '/' + id] = JSON.parse(JSON.stringify(v));
-          post({ op: 'set', key: name + '/' + id, value: v }); setTimeout(fire, 0); return Promise.resolve({ id: id }); },
+          post({ op: 'set', key: name + '/' + id, value: v }); setTimeout(fireCols, 0); return Promise.resolve({ id: id }); },
         orderBy: function(){ return api; }, limit: function(n){ q.limit = n; return api; },
         onSnapshot: function(cb){ var c = { cb: cb, limit: q.limit }; (cols[name] = cols[name] || []).push(c); setTimeout(function(){ cb({ docs: colDocs(name).slice(0, c.limit) }); }, 0); return function(){}; }
       }; return api; }
@@ -1237,8 +1245,27 @@
     window.addEventListener('resize', measure); setInterval(measure, 1500);
   })();<\/script>`;
   const seatEsc = (json) => JSON.stringify(json).replace(/</g, '\\u003c');
+  // The team list the seating page uses: active people from the Team page, plus managers who aren't on it.
+  function seatRoster(d) {
+    d = d || DB;
+    const ppl = (d.people || []).filter((p) => p.active !== 'N');
+    const byId = {}; ppl.forEach((p) => (byId[p.id] = p));
+    const group = (role) => (/AE/.test(role || '') ? 'ae' : /manager/i.test(role || '') ? 'manager' : 'va');
+    const out = ppl.map((p) => ({ id: p.id, name: p.name, role: p.role || 'VA', group: group(p.role), ae: /AE/.test(p.role || '') ? '' : p.ae || '', aeName: p.ae && byId[p.ae] ? byId[p.ae].name.split(' ')[0] : '' }));
+    (d.managerList || []).forEach((m) => {
+      if (!m.name || out.some((x) => x.name.toLowerCase() === m.name.toLowerCase())) return;
+      out.push({ id: 'mgr:' + (m.email || m.name), name: m.name, role: 'Manager', group: 'manager', ae: '', aeName: '' });
+    });
+    const first = (n) => n.trim().split(/\s+/)[0];
+    out.forEach((x) => {
+      const dup = out.filter((y) => first(y.name).toLowerCase() === first(x.name).toLowerCase()).length > 1;
+      const last = x.name.trim().split(/\s+/).slice(1).pop() || '';
+      x.short = dup && last ? first(x.name) + ' ' + last[0] + '.' : first(x.name);
+    });
+    return out;
+  }
   function seatSrcdoc() {
-    const inject = `<script>window.__SEAT_STATE = ${seatEsc(SEAT.store || {})};<\/script>${SEAT_SHIM}`;
+    const inject = `<script>window.__SEAT_STATE = ${seatEsc(SEAT.store || {})}; window.__SEAT_PORTAL = ${seatEsc({ me: ME, roster: seatRoster() })};<\/script>${SEAT_SHIM}`;
     const h = SEAT.html;
     const i = h.search(/<script[\s>]/i); // before the page's own scripts (the importmap must stay first among them, so put ours in <head>)
     const head = h.search(/<\/head>/i);
@@ -1253,22 +1280,42 @@
   window.addEventListener('message', (e) => {
     const f = $('#seat-frame');
     if (!f || e.source !== f.contentWindow || !e.data || e.data.tt !== 'seating') return;
-    if (e.data.op === 'height') { const h = Math.max(600, Math.min(4000, Number(e.data.h) || 0)); if (Math.abs(f.offsetHeight - h) > 4) f.style.height = h + 'px'; return; }
+    if (e.data.op === 'height') { const h = Math.max(600, Math.min(4000, Number(e.data.h) || 0)); if (Math.abs(f.offsetHeight - h) > 4) f.style.height = h + 'px'; seatView(); return; }
+    if (e.data.op === 'note') { // the seating page posts a team note when a plan is published
+      const text = String(e.data.text || '').trim().slice(0, 4000); if (!text) return;
+      const n = { id: 'm' + uid(), ts: new Date().toISOString(), manager: ME, text, pinned: false, edited: '' };
+      inflight++;
+      api('saveTeamNote', { teamNote: n }).then(() => { DB.teamNotes.push(n); toast('Team note posted'); }, (err) => toast('Team note not posted: ' + err.message, true)).finally(() => { inflight--; });
+      return;
+    }
     if (e.data.op !== 'set') return;
     const { key, value } = e.data;
     if (!/^[\w./-]{1,120}$/.test(String(key))) return;
     SEAT.store = Object.assign({}, SEAT.store, { [key]: value });
+    const mine = SEAT.mine || (SEAT.mine = {}), stamp = Date.now();
+    mine[key] = stamp; // not saved yet: don't let an older copy from the server replace it
     clearTimeout(seatLoad['t' + key]);
     seatLoad['t' + key] = setTimeout(async () => {
       inflight++;
-      try { await api('saveSeating', { key, value }); } catch (err) { toast('Seating not saved: ' + err.message, true); } finally { inflight--; }
+      try { await api('saveSeating', { key, value }); } catch (err) { toast('Seating not saved: ' + err.message, true); }
+      finally { inflight--; if (mine[key] === stamp) delete mine[key]; }
     }, 600);
   });
-  function seatPushState(store) { // another manager changed the seating: pass it into the open page
+  function seatPushState(store, d) { // another manager changed the seating (or the team list changed): pass it into the open page
     if (!store) return;
-    SEAT.store = store;
-    const f = $('#seat-frame'); if (f && f.contentWindow) f.contentWindow.postMessage({ tt: 'seating-state', state: store }, '*');
+    const mine = SEAT.mine || {}, merged = Object.assign({}, store);
+    Object.keys(mine).forEach((k) => { if (SEAT.store && k in SEAT.store) merged[k] = SEAT.store[k]; }); // keep my changes that are still saving
+    SEAT.store = merged;
+    const f = $('#seat-frame'); if (f && f.contentWindow) f.contentWindow.postMessage({ tt: 'seating-state', state: merged, roster: seatRoster(d) }, '*');
   }
+  // Tell the seating page which part of it is on screen (it sits in a tall frame), so its popups open where you can see them.
+  function seatView() {
+    const f = $('#seat-frame'); if (!f || !f.contentWindow) return;
+    const r = f.getBoundingClientRect();
+    f.contentWindow.postMessage({ tt: 'seating-state', view: { top: Math.max(0, -r.top), h: Math.min(innerHeight, r.bottom) - Math.max(0, r.top) } }, '*');
+  }
+  window.addEventListener('scroll', () => { if (route().page === 'seating') seatView(); }, { passive: true });
+  window.addEventListener('resize', () => { if (route().page === 'seating') seatView(); });
   function seatUpload(file) {
     if (!file) return;
     if (!/\.html?$/i.test(file.name)) { toast('Choose the seating .html file', true); return; }
