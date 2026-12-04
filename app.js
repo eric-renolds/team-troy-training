@@ -1373,7 +1373,7 @@
     if (SEAT.err) inner = `<section class="card"><div class="empty"><b>Couldn't load the seating plan</b>${esc(SEAT.err)}<div style="margin-top:12px"><button class="btn" data-act="seat-retry">Try again</button></div></div></section>`;
     else if (SEAT.html == null) inner = `<section class="card"><div class="empty"><span class="spin-sm"></span> Loading the seating plan…</div></section>`;
     else if (!SEAT.html) inner = `<section class="card"><div class="empty"><b>No seating plan yet</b>Upload the seating .html file. It's stored privately and only managers and AEs can open it.</div></section>`;
-    else inner = `<div class="seat-wrap card"><iframe id="seat-frame" title="Office seating plan" sandbox="allow-scripts allow-popups" referrerpolicy="no-referrer"></iframe></div>`;
+    else inner = `<div class="seat-wrap card"><iframe id="seat-frame" title="Office seating plan" sandbox="allow-scripts allow-popups allow-forms" referrerpolicy="no-referrer"></iframe></div>`;
     const body = `<div class="page-head"><div><h1>Seating plan</h1><p>Where everyone sits in the office. Changes and published plans are saved for all managers and AEs. VAs can't see this page.</p></div>${tools}</div>${seatUpBar()}${inner}<div class="seat-drop" id="seat-drop" hidden><div>${ic('upload')}<b>Drop the seating .html file to replace the page</b></div></div>`;
     return {
       title: 'Seating plan', crumbs: '<b>Seating plan</b>', body,
