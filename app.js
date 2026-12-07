@@ -461,9 +461,8 @@
   function shell(r, crumbs, body) {
     const section = r.page === 'va' ? 'team' : r.page;
     const tabSection = section === 'users' ? 'settings' : section;
-    const attn = derive().attention.length;
     const unread = unreadNotes().length;
-    const link = (n, mobile) => `<a href="${n.href}" ${section === n.id ? 'aria-current="page"' : ''}>${ic(n.icon)}<span>${mobile && n.short ? n.short : n.label}</span>${!mobile && n.id === 'home' && attn ? `<span class="count" title="Items needing attention">${attn}</span>` : ''}${n.id === 'notes' && unread ? `<span class="${mobile ? 'dot-count' : 'count count-new'}" title="${unread} new note${unread === 1 ? '' : 's'}">${unread}</span>` : ''}</a>`;
+    const link = (n, mobile) => `<a href="${n.href}" ${section === n.id ? 'aria-current="page"' : ''}>${ic(n.icon)}<span>${mobile && n.short ? n.short : n.label}</span>${n.id === 'notes' && unread ? `<span class="${mobile ? 'dot-count' : 'count count-new'}" title="${unread} new note${unread === 1 ? '' : 's'}">${unread}</span>` : ''}</a>`;
     return `<div class="shell">
       <aside class="sidebar">
         <a class="brand" href="#/">${MARK}<div><div class="brand-name">${esc(DB.settings.teamName)}</div><div class="brand-sub">Training Portal</div></div></a>
@@ -554,62 +553,42 @@
     const overdue = DB.training.filter(isOverdue);
     const ratedRecently = ap.filter((p) => daysSince(c.last[p.id]) <= DB.settings.reassessDays).length;
     const trainers = ap.filter((p) => c.load[p.id]).sort((a, b) => c.load[b.id] - c.load[a.id]);
-    const counts = {}; c.attention.forEach((a) => (counts[a.kind] = (counts[a.kind] || 0) + 1));
-    const rated = activeSkills().map((s) => ({ s, v: c.skillAvg[s.name] })).filter((x) => x.v != null).sort((a, b) => a.v - b.v);
-    const weak = rated.filter((x) => x.v <= WEAK).length;
-    const soon = DB.training.filter((t) => t.status !== 'Completed' && t.due && daysSince(t.due) >= -14).sort((a, b) => (a.due < b.due ? -1 : 1));
     const firstName = ME.split(' ')[0];
-    const kpi = (href, icon, label, value, foot, extra) => `<a class="card kpi kpi-link" href="${href}"><div class="kpi-label">${ic(icon)}${label}<span class="kpi-go">${ic('chevron')}</span></div><div class="kpi-value">${value}</div>${extra || ''}<div class="kpi-foot">${foot}</div></a>`;
     const pct = ap.length ? Math.round((ratedRecently / ap.length) * 100) : 0;
 
-    const attnBody = c.attention.length ? `
-      <div class="hd-tabs" role="tablist">${[{ k: 'all', label: 'All' }].concat(ATTN_KINDS).filter((x) => x.k === 'all' || counts[x.k]).map((x) => `<button role="tab" aria-selected="${(ui.attnFilter || 'all') === x.k}" data-act="attn-filter" data-id="${x.k}">${x.label} <span class="n">${x.k === 'all' ? c.attention.length : counts[x.k]}</span></button>`).join('')}</div>
-      <div id="attn-list">${attnList(c)}</div>` : '<div class="empty" style="padding:24px"><b>All clear</b>Everyone is rated and training is on schedule.</div>';
-    const attnSummary = c.attention.length ? ATTN_KINDS.filter((x) => counts[x.k]).map((x) => `<span class="hd-chip ${x.tone}">${counts[x.k]} ${x.label.toLowerCase()}</span>`).join('') : '<span class="muted">All clear</span>';
-
-    const cats = categories().filter((k) => rated.some((x) => x.s.category === k));
-    const gapBody = `${rated.length ? `<div class="hd-tools"><label class="sr-only" for="gap-cat">Category</label><select class="select" id="gap-cat"><option value="all">All categories</option>${cats.map((k) => `<option ${ui.gapCat === k ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select><a class="btn btn-ghost btn-sm" href="#/matrix">Open matrix ${ic('chevron')}</a></div>` : ''}
-      <div id="gap-rows">${gapRows(c)}</div>`;
-    const gapSummary = rated.length ? `Lowest: <b>${esc(rated[0].s.name)}</b> ${badge(rated[0].v, true)} · ${weak} skill${weak === 1 ? '' : 's'} at ${WEAK} or below` : '<span class="muted">No ratings yet</span>';
-
-    const soonBody = soon.length ? `<ul class="list">${soon.map((t) => { const a = person(t.traineeId), b = person(t.trainerId); return `<li style="cursor:pointer" data-act="open-training" data-id="${esc(t.id)}">${avatar(a, 'sm')}<div class="grow"><div class="title">${esc(a ? a.name : '—')} <span class="muted" style="font-weight:400">with ${esc(b ? b.name : '—')}</span></div><div class="meta">${esc(t.skills.join(', '))}</div></div><span class="pill plain ${isOverdue(t) ? 'tone-bad' : 'tone-info'}">${isOverdue(t) ? 'Overdue · ' : 'Due '}${fmtShort(t.due)}</span></li>`; }).join('')}</ul>` : '<div class="empty" style="padding:24px">Nothing due in the next two weeks.</div>';
-
+    const stat = (href, label, value, foot, extra) => `<a class="h2-stat" href="${href}"><span class="h2-stat-label">${label}</span><span class="h2-stat-value">${value}</span>${extra || ''}<span class="h2-stat-foot">${foot}</span></a>`;
+    const links = NAV.filter((n) => n.id !== 'home').map((n) => `<a class="h2-link" href="${n.href}"><span class="h2-link-ico">${ic(n.icon)}</span>${esc(n.label)}</a>`).join('');
     const body = `
-      <section class="hero hero-compact">
-        <div><h1>${greeting()}, ${esc(firstName)}</h1><p>${fmt(new Date(), { weekday: 'long', day: 'numeric', month: 'long' })} · ${esc(DB.settings.teamName)}</p></div>
-        <div class="actions"><button class="btn" data-act="new-training">${ic('training')}Assign trainer</button><button class="btn btn-accent" data-act="rate">${ic('star')}Rate a VA</button></div>
-      </section>
-      <div class="grid grid-4" style="margin-bottom:20px">
-        ${kpi('#/team', 'team', 'Active VAs', ap.length, `${trainers.length} training others`)}
-        ${kpi('#/matrix', 'chart', 'Team skill level', `${one(c.team)} <small>/ 10</small>`, `${deltaHtml(c.team != null && c.teamPrev != null ? c.team - c.teamPrev : null)} since previous ratings`)}
-        ${kpi('#/training', 'training', 'Active trainings', c.openT.length, overdue.length ? `<span style="color:var(--bad);font-weight:600">${overdue.length} overdue</span>` : 'All on schedule')}
-        ${kpi('#/team', 'clock', 'Rated this cycle', `${ratedRecently} <small>of ${ap.length}</small>`, `Re-rate every ${DB.settings.reassessDays} days`, `<div class="kpi-bar"><i style="width:${pct}%"></i></div>`)}
-      </div>
-      <div class="home-grid">
-        <div class="stack home-main">
-          ${homeDrop('attention', { icon: 'alert', title: 'Needs your attention', count: c.attention.length, tone: c.attention.length ? 'tone-warn' : 'tone-good', summary: attnSummary, body: attnBody, open: false })}
-          ${homeDrop('gaps', { icon: 'target', title: 'Biggest skill gaps', count: weak || null, tone: 'tone-accent', summary: gapSummary, body: gapBody, open: false })}
-          ${homeDrop('soon', { icon: 'clock', title: 'Training due soon', count: soon.length || null, tone: overdue.length ? 'tone-bad' : 'tone-info', summary: soon.length ? `${overdue.length ? `<span class="hd-chip tone-bad">${overdue.length} overdue</span>` : ''}<span class="muted">Next due: ${esc((person(soon[0].traineeId) || {}).name || '—')} · ${fmtShort(soon[0].due)}</span>` : '<span class="muted">Nothing due in the next two weeks</span>', body: soonBody, open: true })}
+      <section class="h2-head">
+        <div>
+          <p class="h2-date">${fmt(new Date(), { weekday: 'long', day: 'numeric', month: 'long' })} · ${esc(DB.settings.teamName)}</p>
+          <h1>${greeting()}, ${esc(firstName)}</h1>
         </div>
-        <div class="stack home-side">
+        <div class="h2-actions"><button class="btn" data-act="new-training">${ic('training')}Assign trainer</button><button class="btn btn-primary" data-act="rate">${ic('star')}Rate a VA</button></div>
+      </section>
+      <section class="card h2-stats">
+        ${stat('#/team', 'Active VAs', ap.length, `${trainers.length} training others`)}
+        ${stat('#/matrix', 'Team skill level', `${one(c.team)}<small> / 10</small>`, c.team != null ? `${deltaHtml(c.team != null && c.teamPrev != null ? c.team - c.teamPrev : null)} since last ratings` : 'No ratings yet')}
+        ${stat('#/training', 'Active trainings', c.openT.length, overdue.length ? `<span class="h2-bad">${overdue.length} overdue</span>` : 'All on schedule')}
+        ${stat('#/team', 'Rated this cycle', `${ratedRecently}<small> of ${ap.length}</small>`, `Re-rate every ${DB.settings.reassessDays} days`, `<span class="h2-bar"><i style="width:${pct}%"></i></span>`)}
+      </section>
+      <div class="h2-grid">
+        <div class="stack">
           ${homeNotesCard()}
+          <section class="card"><div class="card-head"><h2>Recent activity</h2></div>${activityList(6)}</section>
+        </div>
+        <div class="stack">
+          <section class="card"><div class="card-head"><h2>Go to</h2></div><nav class="h2-links" aria-label="Quick links">${links}</nav></section>
           <section class="card">
             <div class="card-head"><h2>Trainers</h2><span class="sub">${trainers.length}</span><a class="btn btn-ghost btn-sm right" href="#/training/trainers">All ${ic('chevron')}</a></div>
             ${trainers.length ? `<ul class="list">${trainers.slice(0, 5).map((p) => {
               const ts = c.openT.filter((t) => t.trainerId === p.id).map((t) => person(t.traineeId)).filter(Boolean);
               return `<li>${avatar(p, 'sm')}<div class="grow"><a class="title" href="#/va/${esc(p.id)}" style="text-decoration:none">${esc(p.name)}</a><div class="meta">${ts.map((x) => esc(x.name)).join(', ')}</div></div><span class="pill plain tone-accent">${ts.length}</span></li>`;
-            }).join('')}</ul>` : '<div class="empty" style="padding:22px">No trainers yet.</div>'}
+            }).join('')}</ul>` : '<div class="empty" style="padding:22px">No one is training others yet.</div>'}
           </section>
-          <section class="card"><div class="card-head"><h2>Recent activity</h2></div>${activityList(6)}</section>
         </div>
       </div>`;
-    return {
-      title: 'Home', crumbs: '<b>Home</b>', body,
-      after() {
-        const gc = $('#gap-cat'); if (gc) gc.addEventListener('change', (e) => { ui.gapCat = e.target.value; ui.gapAll = false; $('#gap-rows').innerHTML = gapRows(derive()); });
-        $$('details.home-drop').forEach((d) => d.addEventListener('toggle', () => store.set('tt-home-' + d.dataset.key, d.open ? '1' : '0')));
-      },
-    };
+    return { title: 'Home', crumbs: '<b>Home</b>', body };
   }
 
   function activity() {
