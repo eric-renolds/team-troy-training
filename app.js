@@ -1355,12 +1355,12 @@
      The tags work like the dropdowns in the monthly sheet; everything else is edited in the side panel.
      VAs never receive client data from the server. */
   const CL_OPT = {
-    shift: [['Full-Time', '#D6E6FA', '#1F5FAD'], ['1st-Half', '#FCEBC4', '#8A5A00'], ['2nd-Half', '#FAD9CC', '#A3401E'], ['Shared-VA', '#E6DEFA', '#6B46C1'], ['Available', '#DDF2D9', '#2E7D32'], ['Trial', '#22546B', '#fff'], ['Left', '#C62828', '#fff']],
+    shift: [['Full-Time', '#14213D', '#fff'], ['1st-Half', '#D6E0F2', '#14213D'], ['2nd-Half', '#D6E0F2', '#14213D'], ['Shared-1st', '#8FA8D6', '#0B1530'], ['Shared-2nd', '#8FA8D6', '#0B1530'], ['Available', '#DDF2D9', '#2E7D32'], ['Trial', '#22546B', '#fff'], ['Left', '#C62828', '#fff']],
     status: [['Satisfied', '#1E7B4F', '#fff'], ['DC', '#C62828', '#fff'], ['Notice Period', '#E05A47', '#fff'], ['New Signup', '#1F5FAD', '#fff'], ['Not satisfied', '#FAD9CC', '#A3401E'], ['Irresponsive', '#8E1F35', '#fff'], ['Concerning', '#E6DEFA', '#6B46C1'], ['Available', '#ECEDEF', '#5F6673']],
     pay: [['Paid', '#1E7B4F', '#fff'], ['Overdue/Concerning', '#FAD4D4', '#B3261E'], ['Notice Period', '#FCEBC4', '#8A5A00'], ['Pending', '#2F3A4A', '#fff'], ['Invoice Date Upnext', '#ECEDEF', '#5F6673'], ['Not Receivable', '#D32F2F', '#fff'], ['Carry Forward', '#1F5FAD', '#fff']],
     span: [['1'], ['0.5'], ['0.25']],
   };
-  const CL_LABEL = { shift: 'Shift', status: 'Status', pay: 'Payment', span: 'Span', vaId: 'VA', client: 'Client', inv: 'Invoice date', amount: 'Amount' };
+  const CL_LABEL = { shift: 'Time frame', status: 'Status', pay: 'Payment', span: 'Span', vaId: 'VA', client: 'Client', inv: 'Invoice date', amount: 'Amount' };
   const CL_UNPAID = ['Overdue/Concerning', 'Pending', 'Not Receivable'];
   const CL_RISK = ['Notice Period', 'Concerning', 'Not satisfied', 'Irresponsive'];
   const DC_REASONS = ['Financial Issues', 'Not satisfied with work', 'Client became irresponsive', 'Hired in-house', 'Other'];
@@ -1369,7 +1369,14 @@
   const clIsDC = (c) => c.status === 'DC' || c.shift === 'Left';
   const clActive = () => DB.clients.filter((c) => c.client && !clIsDC(c));
   const clMoney = (n) => (n === '' || n == null || isNaN(+n) ? '' : '$' + Number(n).toLocaleString());
-  const clSum = (list) => +list.reduce((a, c) => a + (+c.span || 0), 0).toFixed(2);
+  // A span under 0.25 is a one-off short client (about an hour): shown on the board, never offered in menus, not counted in span.
+  const clHour = (c) => +c.span > 0 && +c.span < 0.25;
+  const clSum = (list) => +list.reduce((a, c) => a + (clHour(c) ? 0 : +c.span || 0), 0).toFixed(2);
+  const clSize = (c) => +c.span || 0.5;
+  const clFull = (c) => !clHour(c) && (+c.span >= 1 || (!c.span && c.shift === 'Full-Time'));
+  const clHalfOf = (c) => (/1st/.test(c.shift) ? '1' : /2nd/.test(c.shift) ? '2' : '');
+  const clShiftFor = (span, half) => (span === '1' ? 'Full-Time' : span === '0.5' ? (half === '2' ? '2nd-Half' : '1st-Half') : span === '0.25' ? (half === '2' ? 'Shared-2nd' : 'Shared-1st') : '');
+  const clSpanFor = (shift) => ({ 'Full-Time': '1', '1st-Half': '0.5', '2nd-Half': '0.5', 'Shared-1st': '0.25', 'Shared-2nd': '0.25' })[shift] || '';
   const clCol = (k, v) => (CL_OPT[k] || []).find((o) => o[0] === v);
   const clTag = (k, v, id, cls = '') => { const c = clCol(k, v); return `<button type="button" class="cl-tag ${cls} ${v ? '' : 'empty'}" data-cldd="${k}" data-id="${esc(id)}" ${c && c[1] ? `style="background:${c[1]};color:${c[2]}"` : ''}>${esc(v || 'Set')}</button>`; };
   const clDate = (v) => (v ? fmt(v, { day: 'numeric', month: 'short' }) : '');
@@ -1394,6 +1401,8 @@
     });
     if (!opts.quiet) clToast(`${c.client || 'Open slot'}: ${CL_LABEL[k] || 'details'} ${CL_LABEL[k] ? '→ ' + nameOf(v) : 'saved'}`, opts.noUndo ? null : () => clSet(c, k, old, { quiet: true }));
     if (k === 'status' && v === 'DC' && !c.dcReason) setTimeout(() => clDcDialog(c), 60);
+    if (k === 'span' && !['Left', 'Trial', 'Available'].includes(c.shift)) { const next = clShiftFor(v, clHalfOf(c)); if (next) clSet(c, 'shift', next, { quiet: true }); }
+    if (k === 'shift' && clSpanFor(v) && !clHour(c)) clSet(c, 'span', clSpanFor(v), { quiet: true });
     clPanelRefresh();
   }
   function clToast(msg, undo) {
@@ -1404,78 +1413,77 @@
     t.classList.add('on'); clearTimeout(clToast.t); clToast.t = setTimeout(() => t.classList.remove('on'), 5000);
   }
 
-  // ---- page
-  function pageClients(r) {
-    const f = ui.cl || (ui.cl = { q: '', ae: '', va: '', st: '', pay: '', kpi: '', view: 'active' });
-    const act = clActive(), aes = activePeople().filter(isAE);
-    const spanFor = (ae) => clSum(act.filter((c) => { const a = aeOf(person(c.vaId)); return a && a.id === ae.id; }));
-    const KP = [
-      ['span', 'Total span', clSum(act), aes.map((a) => a.name.split(' ')[0] + ' ' + spanFor(a)).join(' · ') || 'all clients', (c) => c.client && !clIsDC(c), ''],
-      ['clients', 'Active clients', act.length, `${act.filter((c) => c.status === 'New Signup').length} new signup${act.filter((c) => c.status === 'New Signup').length === 1 ? '' : 's'}`, (c) => c.client && !clIsDC(c), ''],
-      ['risk', 'At risk', act.filter((c) => CL_RISK.includes(c.status)).length, `${act.filter((c) => c.status === 'Notice Period').length} on notice`, (c) => CL_RISK.includes(c.status), '#B3261E'],
-      ['unpaid', 'Unpaid', clMoney(act.filter((c) => CL_UNPAID.includes(c.pay)).reduce((a, c) => a + (+c.amount || 0), 0)) || '$0', `${act.filter((c) => CL_UNPAID.includes(c.pay)).length} client${act.filter((c) => CL_UNPAID.includes(c.pay)).length === 1 ? '' : 's'}`, (c) => CL_UNPAID.includes(c.pay), '#B3261E'],
-      ['review', 'No review link', act.filter((c) => !c.review).length, `${act.filter((c) => !c.invoice).length} without invoice link`, (c) => c.client && !clIsDC(c) && !c.review, '#9A6200'],
-      ['open', 'Open slots', DB.clients.filter((c) => c.status === 'Available' && !c.client).length, 'ready for a client', (c) => c.status === 'Available' && !c.client, '#1F5FAD'],
-    ];
-    const kf = KP.find((k) => k[0] === f.kpi);
-    const order = clOrderPeople().map((p) => p.id);
-    const q = f.q.toLowerCase();
-    const rows = DB.clients.filter((c) => {
-      const p = person(c.vaId), ae = aeOf(p);
-      return (f.view === 'dc' ? clIsDC(c) : !clIsDC(c)) && (!q || (c.client + ' ' + (p ? p.name : '')).toLowerCase().includes(q)) && (!f.ae || (ae && ae.id === f.ae)) && (!f.va || c.vaId === f.va) && (!f.st || c.status === f.st) && (!f.pay || c.pay === f.pay) && (!kf || kf[4](c));
-    }).sort((a, b) => ((order.indexOf(a.vaId) + 1 || 999) - (order.indexOf(b.vaId) + 1 || 999)) || (a.created < b.created ? -1 : 1));
-    let h = '', lastAe = null, lastVa = '';
-    rows.forEach((c) => {
-      const p = person(c.vaId), ae = aeOf(p), aeKey = ae ? ae.id : '-';
-      if (f.view === 'active' && aeKey !== lastAe) {
-        const mine = act.filter((x) => { const a = aeOf(person(x.vaId)); return (a ? a.id : '-') === aeKey; });
-        h += `<tr class="cl-ae"><td colspan="11">${ae ? `${esc(ae.name)} <span class="muted">(${esc(ae.role)})</span>` : '<span class="muted">No AE set</span>'} <span class="muted">· ${mine.length} client${mine.length === 1 ? '' : 's'} · span ${clSum(mine)}</span></td></tr>`;
-        lastAe = aeKey; lastVa = '';
-      }
-      const first = c.vaId !== lastVa || f.view === 'dc'; lastVa = c.vaId;
-      const sc = clCol('status', c.status), note = c.notes[0];
-      h += `<tr class="cl-row ${clIsDC(c) ? 'is-dc' : ''} ${ui.clOpen === c.id ? 'sel' : ''}" data-id="${esc(c.id)}">
-        <td class="cl-va" style="border-left-color:${sc ? sc[1] : 'transparent'}">${first ? `<button type="button" class="cl-link strong" data-cldd="vaId" data-id="${esc(c.id)}">${esc(p ? p.name : 'Removed VA')}</button><small>${esc(p ? p.role : '')}</small>` : `<button type="button" class="cl-link faint" data-cldd="vaId" data-id="${esc(c.id)}" title="Move to another VA">↳ same VA</button>`}</td>
-        <td class="cl-client"><input class="cl-in" data-clf="client" data-id="${esc(c.id)}" value="${esc(c.client)}" placeholder="Open slot: type a client"></td>
-        <td>${clTag('span', c.span, c.id, 'plain')}</td><td>${clTag('shift', c.shift, c.id)}</td><td>${clTag('status', c.status, c.id)}</td><td>${c.client ? clTag('pay', c.pay, c.id) : ''}</td>
-        <td class="hide-sm">${c.client ? `<input type="date" class="cl-in date ${c.inv ? '' : 'blank'}" data-clf="inv" data-id="${esc(c.id)}" value="${esc(c.inv)}">` : ''}</td>
-        <td class="hide-sm">${c.client ? `<input class="cl-in amt" inputmode="decimal" data-clf="amount" data-id="${esc(c.id)}" value="${esc(c.amount)}" placeholder="$">` : ''}</td>
-        <td class="hide-sm nowrap">${c.client ? `${c.review ? `<a class="cl-link" href="${esc(c.review)}" target="_blank" rel="noopener">Review ↗</a>` : `<button type="button" class="cl-link faint" data-clopen="${esc(c.id)}">+ Review</button>`} · ${c.invoice ? `<a class="cl-link" href="${esc(c.invoice)}" target="_blank" rel="noopener">Invoice ↗</a>` : `<button type="button" class="cl-link faint" data-clopen="${esc(c.id)}">+ Invoice</button>`}` : ''}</td>
-        <td class="hide-sm cl-note" data-clopen="${esc(c.id)}">${note ? `<span class="cl-dot"></span>${esc(note.t.length > 70 ? note.t.slice(0, 70) + '…' : note.t)}` : c.dcReason && clIsDC(c) ? esc(c.dcReason) : '<span class="cl-link faint">+ Note</span>'}</td>
-        <td><button type="button" class="icon-btn" data-clopen="${esc(c.id)}" aria-label="Open ${esc(c.client || 'slot')}">${ic('chevron')}</button></td></tr>`;
+  // ---- page: one row per VA, split into 1st and 2nd half
+  function clPlace(list) {
+    const half = { 1: [], 2: [] }, used = { 1: 0, 2: 0 };
+    const put = (c, h) => { half[h].push(c); used[h] += clSize(c); };
+    const parts = list.filter((c) => c.client && !clFull(c) && !clHour(c));
+    parts.filter(clHalfOf).forEach((c) => put(c, clHalfOf(c)));
+    parts.filter((c) => !clHalfOf(c)).forEach((c) => put(c, used[2] < used[1] ? '2' : '1'));
+    const full = list.filter((c) => c.client && clFull(c));
+    const free = { 1: Math.max(0, 0.5 - used[1] - full.length * 0.5), 2: Math.max(0, 0.5 - used[2] - full.length * 0.5) };
+    return { full, half, free, hour: list.filter((c) => c.client && clHour(c)) };
+  }
+  function clHalfHtml(p, h, place, slot) {
+    const lines = [[]]; let used = 0;
+    place.half[h].slice().sort((a, b) => clSize(b) - clSize(a)).forEach((c) => {
+      if (lines[lines.length - 1].length && used + clSize(c) > 0.5) { lines.push([]); used = 0; }
+      lines[lines.length - 1].push(c); used += clSize(c);
     });
-    const empty = !DB.clients.length ? `<b>No clients yet</b>Add your first client to get started.` : f.view === 'dc' ? '<b>No discontinued clients</b>Set a client\'s status to DC to move them here with their history.' : '<b>No clients match these filters</b>';
+    const over = +(place.half[h].reduce((a, c) => a + clSize(c), 0) - 0.5).toFixed(2);
+    return lines.map((line, i) => {
+      const filled = line.reduce((a, c) => a + clSize(c), 0), left = +(0.5 - filled).toFixed(2);
+      const items = line.map((c) => {
+        const shared = clSize(c) <= 0.25 || /^Shared/.test(c.shift);
+        return `<button type="button" class="sb-item ${shared ? 'sb-shared' : 'sb-half'}" style="flex-grow:${clSize(c) * 4}" data-clopen="${esc(c.id)}"><b>${esc(c.client)}</b><small>${shared ? 'Shared · ' : 'Span '}${esc(c.span || 'not set')}</small></button>`;
+      });
+      if (left > 0 && i === 0) items.push(`<button type="button" class="sb-item ${slot ? 'sb-slot' : 'sb-free'}" style="flex-grow:${left * 4}" data-act="cl-add" data-id="${esc(p.id)}|${h}|${left}">${slot ? '+ Open slot' : '+ Free'} · ${left}</button>`);
+      else if (left > 0) items.push(`<span class="sb-over" style="flex-grow:${left * 4}">Over by ${over}</span>`);
+      return `<div class="sb-line">${items.join('')}</div>`;
+    }).join('');
+  }
+  function pageClients(r) {
+    const f = ui.cl || (ui.cl = { q: '', va: '', free: '', view: 'active' });
+    const act = clActive(), dc = DB.clients.filter(clIsDC), people = clOrderPeople();
+    const slots = DB.clients.filter((c) => c.status === 'Available' && !c.client);
+    const q = (f.q || '').toLowerCase();
+    const matches = (c, name) => !q || (c.client + ' ' + name).toLowerCase().includes(q);
+    const rows = people.map((p) => {
+      const list = act.filter((c) => c.vaId === p.id), place = clPlace(list);
+      if (f.va && f.va !== p.id) return '';
+      if (q && !p.name.toLowerCase().includes(q) && !list.some((c) => c.client.toLowerCase().includes(q))) return '';
+      if (f.free && !['1', '2'].some((h) => (f.free === 'half' ? place.free[h] >= 0.5 : place.free[h] > 0))) return '';
+      const open = slots.find((c) => c.vaId === p.id);
+      const openHalf = open ? clHalfOf(open) || (place.free[2] > place.free[1] ? '2' : '1') : '';
+      const wide = place.full.map((c) => `<div class="sb-line"><button type="button" class="sb-item sb-full" data-clopen="${esc(c.id)}"><b>${esc(c.client)}</b><small>Span ${esc(c.span || '1')}</small></button></div>`).join('')
+        + place.hour.map((c) => `<div class="sb-line"><button type="button" class="sb-item sb-hour" data-clopen="${esc(c.id)}">${esc(c.client)} · 1 hour</button></div>`).join('');
+      const halves = !place.full.length || place.half[1].length || place.half[2].length
+        ? `<div class="sb-halves">${['1', '2'].map((h) => `<div>${clHalfHtml(p, h, place, openHalf === h)}</div>`).join('')}</div>` : '';
+      return `<div class="sb-row"><a class="sb-va" href="#/va/${esc(p.id)}">${esc(p.name)}<small>${esc(p.role)}</small></a><div class="sb-day">${wide}${halves}</div><b class="sb-total">${clSum(list) || '—'}</b></div>`;
+    }).join('');
+    // clients whose VA was removed or made inactive stay visible so they can be moved
+    const lost = act.filter((c) => !people.some((p) => p.id === c.vaId) && !f.va && !f.free && matches(c, ''))
+      .map((c) => `<div class="sb-row"><span class="sb-va">No active VA<small>Open to reassign</small></span><div class="sb-day"><div class="sb-line"><button type="button" class="sb-item sb-slot" data-clopen="${esc(c.id)}">${esc(c.client)}</button></div></div><b class="sb-total">${esc(c.span || '—')}</b></div>`).join('');
+    const board = `<div class="sb-key"><span class="k-full">Full-time</span><span class="k-half">Half day</span><span class="k-shared">Shared</span><span class="k-free">Free time</span></div>
+      <section class="card sb-card"><div class="sb"><div class="sb-row sb-head"><span>VA</span><div class="sb-halves"><span>1st half</span><span>2nd half</span></div><span>Span</span></div>
+      ${rows + lost || '<div class="empty"><b>No VAs match these filters</b></div>'}</div></section>`;
+    const dcRows = dc.filter((c) => matches(c, (person(c.vaId) || {}).name || '') && (!f.va || c.vaId === f.va))
+      .map((c) => `<button type="button" class="sb-dc" data-clopen="${esc(c.id)}"><b>${esc(c.client || 'Open slot')}</b><span>${esc((person(c.vaId) || {}).name || 'Removed VA')} · span ${esc(c.span || 'not set')}</span><small>${esc(c.dcReason)}</small></button>`).join('');
     const opt = (list, v) => list.map(([val, l]) => `<option value="${esc(val)}" ${v === val ? 'selected' : ''}>${esc(l)}</option>`).join('');
-    const body = `<div class="page-head"><div><h1>Clients</h1><p>Click a tag to change it, type straight into cells, or open a client for everything else. Only managers and AEs can see this page.</p></div>
+    const body = `<div class="page-head"><div><h1>Clients</h1><p>${act.length} active client${act.length === 1 ? '' : 's'} · ${clSum(act)} total span · ${slots.length} open slot${slots.length === 1 ? '' : 's'}. Click a client to edit it, or free time to add one.</p></div>
         <div class="actions"><button class="btn btn-primary" data-act="cl-add">${ic('plus')}Add client</button></div></div>
-      <div class="cl-kpis">${KP.map(([k, l, v, s, , c]) => `<button type="button" class="cl-kpi ${f.kpi === k ? 'on' : ''}" data-act="cl-kpi" data-id="${k}"><b style="${c ? 'color:' + c : ''}">${v}</b><span>${l}</span><small>${esc(s)}</small></button>`).join('')}</div>
       <div class="cl-bar"><input class="input" id="cl-q" type="search" placeholder="Search client or VA…" value="${esc(f.q)}">
-        <select class="select" data-clfilter="ae"><option value="">All AEs</option>${opt(aes.map((a) => [a.id, a.name]), f.ae)}</select>
-        <select class="select" data-clfilter="va"><option value="">All VAs</option>${opt(activePeople().slice().sort((a, b) => a.name.localeCompare(b.name)).map((p) => [p.id, p.name]), f.va)}</select>
-        <select class="select" data-clfilter="st"><option value="">All statuses</option>${opt(CL_OPT.status.map((o) => [o[0], o[0]]), f.st)}</select>
-        <select class="select" data-clfilter="pay"><option value="">All payments</option>${opt(CL_OPT.pay.map((o) => [o[0], o[0]]), f.pay)}</select>
-        <div class="cl-seg">${[['active', 'Active'], ['dc', `Discontinued${DB.clients.filter(clIsDC).length ? ' ' + DB.clients.filter(clIsDC).length : ''}`]].map(([k, l]) => `<button type="button" class="${f.view === k ? 'on' : ''}" data-act="cl-view" data-id="${k}">${l}</button>`).join('')}</div>
-        ${f.q || f.ae || f.va || f.st || f.pay || f.kpi ? '<button class="btn btn-ghost btn-sm" data-act="cl-clear">Clear</button>' : ''}</div>
-      <section class="card cl-card"><div class="cl-wrap"><table class="cl-table"><thead><tr><th>VA</th><th>Client</th><th>Span</th><th>Shift</th><th>Status</th><th>Payment</th><th class="hide-sm">Invoice date</th><th class="hide-sm">Amount</th><th class="hide-sm">Links</th><th class="hide-sm">Latest note</th><th></th></tr></thead>
-        <tbody>${h || `<tr><td colspan="11"><div class="empty">${empty}</div></td></tr>`}</tbody></table></div></section>`;
+        <select class="select" data-clfilter="va" aria-label="VA"><option value="">All VAs</option>${opt(activePeople().slice().sort((a, b) => a.name.localeCompare(b.name)).map((p) => [p.id, p.name]), f.va)}</select>
+        <select class="select" data-clfilter="free" aria-label="Free time">${opt([['', 'Any availability'], ['half', 'Has a half free'], ['any', 'Has any free time']], f.free)}</select>
+        <div class="cl-seg">${[['active', 'Active'], ['dc', `Discontinued${dc.length ? ' ' + dc.length : ''}`]].map(([k, l]) => `<button type="button" class="${f.view === k ? 'on' : ''}" data-act="cl-view" data-id="${k}">${l}</button>`).join('')}</div>
+        ${f.q || f.va || f.free ? '<button class="btn btn-ghost btn-sm" data-act="cl-clear">Clear</button>' : ''}</div>
+      ${f.view === 'dc' ? `<section class="card">${dcRows || '<div class="empty"><b>No discontinued clients</b></div>'}</section>` : board}`;
     return {
       title: 'Clients', crumbs: '<b>Clients</b>', body,
       after() {
         const qi = $('#cl-q');
         qi.addEventListener('input', () => { f.q = qi.value; clearTimeout(qi.t); qi.t = setTimeout(() => { render(); const n = $('#cl-q'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 250); });
         $$('[data-clfilter]').forEach((s) => s.addEventListener('change', () => { f[s.dataset.clfilter] = s.value; render(); }));
-        $$('.cl-in').forEach((i) => {
-          i.addEventListener('change', () => {
-            const c = DB.clients.find((x) => x.id === i.dataset.id); if (!c) return;
-            const v = i.value.replace(/^\$/, '').trim();
-            if (i.dataset.clf === 'client' && !c.client && v && c.status === 'Available') { // typing into an open slot fills it
-              const vals = { client: v, status: 'New Signup', pay: c.pay || 'Invoice Date Upnext', shift: c.shift === 'Available' ? 'Full-Time' : c.shift };
-              return save('saveClient', { client: Object.assign({ id: c.id }, vals) }, () => { Object.assign(c, vals); c.history.unshift({ t: 'Open slot filled with ' + v, by: ME, at: new Date().toISOString() }); }, v + ' added as a new signup');
-            }
-            clSet(c, i.dataset.clf, v);
-          });
-          i.addEventListener('keydown', (e) => { if (e.key === 'Enter') i.blur(); });
-        });
       },
     };
   }
@@ -1541,7 +1549,8 @@
       <div class="cl-sec"><h3>Assignment</h3><div class="cl-form">
         <div class="field"><span>VA</span><button type="button" class="btn cl-pick" data-cldd="vaId" data-id="${esc(c.id)}">${esc(va ? va.name : 'Choose…')}<span class="muted">▾</span></button></div>
         <div class="field"><span>AE</span><input class="input" value="${esc(ae ? ae.name : 'Not set on the VA')}" disabled></div>
-        <div class="field"><span>Span</span><button type="button" class="btn cl-pick" data-cldd="span" data-id="${esc(c.id)}">${esc(c.span || '—')}<span class="muted">▾</span></button></div>
+        <div class="field"><span>Span</span><button type="button" class="btn cl-pick" data-cldd="span" data-id="${esc(c.id)}">${esc(clHour(c) ? '1 hour' : c.span || '—')}<span class="muted">▾</span></button></div>
+        <div class="field"><span>Time frame</span><button type="button" class="btn cl-pick" data-cldd="shift" data-id="${esc(c.id)}">${esc(c.shift || '—')}<span class="muted">▾</span></button></div>
         ${inp('signup', 'Signed up', 'month')}</div></div>
       <div class="cl-sec"><h3>Contact & business</h3><div class="cl-form">
         ${inp('phone', 'Phone', 'tel', '(555) 123-4567')}${inp('email', 'Email', 'email', 'client@email.com')}${inp('state', 'State', 'text', 'e.g. Florida')}${inp('tools', 'Tools', 'text', 'Follow Up Boss, Canva…')}
@@ -1563,28 +1572,28 @@
   }
 
   // ---- dialogs
-  function clAddDialog() {
+  function clAddDialog(prefill) {
     const ppl = clOrderPeople(), f = ui.cl || {};
+    const [va, half, left] = String(prefill || '').split('|');
     const sel = (n, list, v) => `<select class="select" name="${n}">${list.map(([val, l]) => `<option value="${esc(val)}" ${val === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
     modal({
       title: 'Add client', submit: 'Add client',
       body: `<label class="field"><span>Client name</span><input class="input" name="client" required autocomplete="off"></label>
-        <div class="row2"><label class="field"><span>VA</span>${sel('vaId', ppl.map((p) => [p.id, p.name + ' · ' + p.role]), f.va || '')}</label><label class="field"><span>Span</span>${sel('span', CL_OPT.span.map((o) => [o[0], o[0]]), '0.5')}</label></div>
-        <div class="row2"><label class="field"><span>Shift</span>${sel('shift', CL_OPT.shift.map((o) => [o[0], o[0]]), '1st-Half')}</label><label class="field"><span>Status</span>${sel('status', CL_OPT.status.map((o) => [o[0], o[0]]), 'New Signup')}</label></div>
-        <div class="row2"><label class="field"><span>Monthly amount ($)</span><input class="input" name="amount" type="number" min="0"></label><label class="field"><span>Signed up</span><input class="input" name="signup" type="month" value="${isoDay(new Date()).slice(0, 7)}"></label></div>
-        <small class="muted">If this VA has an open slot, the client fills it.</small>`,
+        <label class="field"><span>VA</span>${sel('vaId', ppl.map((p) => [p.id, p.name + ' · ' + p.role]), va || f.va || '')}</label>
+        <div class="row2"><label class="field"><span>Span</span>${sel('span', [['0.25', '0.25 · Shared'], ['0.5', '0.5 · Half day'], ['1', '1 · Full-time']], left === '0.25' ? '0.25' : '0.5')}</label><label class="field" data-half><span>Time frame</span>${sel('half', [['1', '1st half'], ['2', '2nd half']], half || '1')}</label></div>
+        <small class="muted">Billing, links and notes can be filled in after adding. If this VA has an open slot, the client fills it.</small>`,
+      onMount(d, form) { form.elements.span.addEventListener('change', () => { d.querySelector('[data-half]').style.display = form.elements.span.value === '1' ? 'none' : ''; }); },
       onSubmit(fd) {
         const name = String(fd.get('client')).trim();
         if (DB.clients.some((c) => c.client.toLowerCase() === name.toLowerCase() && !clIsDC(c)) && !confirm(name + ' is already on the list. Add another entry?')) return false;
-        const vals = { client: name, vaId: fd.get('vaId'), span: fd.get('span'), shift: fd.get('shift'), status: fd.get('status'), pay: 'Invoice Date Upnext', amount: fd.get('amount') || '', signup: fd.get('signup') || '' };
+        const span = String(fd.get('span'));
+        const vals = { client: name, vaId: fd.get('vaId'), span, shift: clShiftFor(span, fd.get('half')), status: 'New Signup', pay: 'Invoice Date Upnext', amount: '', signup: isoDay(new Date()).slice(0, 7) };
         const slot = DB.clients.find((c) => c.vaId === vals.vaId && !c.client && c.status === 'Available');
         if (slot) {
           save('saveClient', { client: Object.assign({ id: slot.id }, vals) }, () => { Object.assign(slot, vals); slot.history.unshift({ t: 'Open slot filled with ' + name, by: ME, at: new Date().toISOString() }); }, `${name} added (filled an open slot)`);
-          setTimeout(() => clPanelOpen(slot.id), 50);
         } else {
           const c = Object.assign({ id: 'c' + uid(), phone: '', email: '', state: '', tools: '', business: '', inv: '', paidTill: '', review: '', invoice: '', dcReason: '', notes: [], history: [{ t: 'Client added', by: ME, at: new Date().toISOString() }], created: new Date().toISOString() }, vals);
           save('saveClient', { client: Object.assign({ id: c.id }, vals) }, () => DB.clients.push(c), name + ' added');
-          setTimeout(() => clPanelOpen(c.id), 50);
         }
       },
     });
@@ -1603,11 +1612,10 @@
     });
   }
   function clAction(act, id) {
-    const f = ui.cl || (ui.cl = { q: '', ae: '', va: '', st: '', pay: '', kpi: '', view: 'active' }), c = DB.clients.find((x) => x.id === id);
-    if (act === 'cl-add') return clAddDialog();
-    if (act === 'cl-kpi') { f.kpi = f.kpi === id ? '' : id; if (f.kpi) f.view = 'active'; return render(); }
-    if (act === 'cl-view') { f.view = id; f.kpi = ''; return render(); }
-    if (act === 'cl-clear') { Object.assign(f, { q: '', ae: '', va: '', st: '', pay: '', kpi: '' }); return render(); }
+    const f = ui.cl || (ui.cl = { q: '', va: '', free: '', view: 'active' }), c = DB.clients.find((x) => x.id === id);
+    if (act === 'cl-add') return clAddDialog(id);
+    if (act === 'cl-view') { f.view = id; return render(); }
+    if (act === 'cl-clear') { Object.assign(f, { q: '', va: '', free: '' }); return render(); }
     if (act === 'cl-close') return clPanelClose();
     if (!c) return;
     if (act === 'cl-dc') return clDcDialog(c);
