@@ -552,42 +552,29 @@
     const ap = activePeople();
     const overdue = DB.training.filter(isOverdue);
     const ratedRecently = ap.filter((p) => daysSince(c.last[p.id]) <= DB.settings.reassessDays).length;
-    const trainers = ap.filter((p) => c.load[p.id]).sort((a, b) => c.load[b.id] - c.load[a.id]);
     const firstName = ME.split(' ')[0];
-    const pct = ap.length ? Math.round((ratedRecently / ap.length) * 100) : 0;
-
-    const stat = (href, label, value, foot, extra) => `<a class="h2-stat" href="${href}"><span class="h2-stat-label">${label}</span><span class="h2-stat-value">${value}</span>${extra || ''}<span class="h2-stat-foot">${foot}</span></a>`;
-    const links = NAV.filter((n) => n.id !== 'home').map((n) => `<a class="h2-link" href="${n.href}"><span class="h2-link-ico">${ic(n.icon)}</span>${esc(n.label)}</a>`).join('');
+    const unread = unreadNotes().length;
+    const note = sortedNotes()[0];
+    const active = (DB.clients || []).filter((x) => x.client && !clIsDC(x)).length;
+    const openForms = (DB.forms || []).filter((f) => f.status === 'open').length;
+    const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+    const tiles = [
+      ['#/team', 'team', 'Team', plural(ap.length, 'active VA'), 'gold'],
+      ['#/training', 'training', 'Training', `${c.openT.length} active · ${overdue.length ? `<b class="lp-bad">${overdue.length} overdue</b>` : 'all on schedule'}`, 'blue'],
+      ['#/matrix', 'matrix', 'Skill matrix', c.team != null ? `Team average ${one(c.team)} / 10` : 'No ratings yet', 'green'],
+      ['#/notes', 'chat', 'Team notes', unread ? `<b class="lp-new">${unread} new</b>` : plural((DB.teamNotes || []).length, 'note'), 'gold'],
+      ['#/guides', 'book', 'Guidebooks', 'Skill guides and scripts', 'blue'],
+      ['#/clients', 'briefcase', 'Clients', active ? plural(active, 'active client') : 'Who works with whom', 'green'],
+      ['#/seating', 'seat', 'Seating plan', 'Office layout', 'gold'],
+      ['#/forms', 'note', 'Forms', openForms ? plural(openForms, 'open form') : 'Create and send forms', 'blue'],
+    ];
     const body = `
-      <section class="h2-head">
-        <div>
-          <p class="h2-date">${fmt(new Date(), { weekday: 'long', day: 'numeric', month: 'long' })} · ${esc(DB.settings.teamName)}</p>
-          <h1>${greeting()}, ${esc(firstName)}</h1>
-        </div>
-        <div class="h2-actions"><button class="btn" data-act="new-training">${ic('training')}Assign trainer</button><button class="btn btn-primary" data-act="rate">${ic('star')}Rate a VA</button></div>
+      <section class="hero lp-hero">
+        <div><h1>${greeting()}, ${esc(firstName)}</h1><p>${fmt(new Date(), { weekday: 'long', day: 'numeric', month: 'long' })} · ${plural(ap.length, 'active VA')} · ${ratedRecently} of ${ap.length} rated this cycle</p></div>
+        <div class="actions"><button class="btn" data-act="new-training">${ic('training')}Assign trainer</button><button class="btn btn-accent" data-act="rate">${ic('star')}Rate a VA</button></div>
       </section>
-      <section class="card h2-stats">
-        ${stat('#/team', 'Active VAs', ap.length, `${trainers.length} training others`)}
-        ${stat('#/matrix', 'Team skill level', `${one(c.team)}<small> / 10</small>`, c.team != null ? `${deltaHtml(c.team != null && c.teamPrev != null ? c.team - c.teamPrev : null)} since last ratings` : 'No ratings yet')}
-        ${stat('#/training', 'Active trainings', c.openT.length, overdue.length ? `<span class="h2-bad">${overdue.length} overdue</span>` : 'All on schedule')}
-        ${stat('#/team', 'Rated this cycle', `${ratedRecently}<small> of ${ap.length}</small>`, `Re-rate every ${DB.settings.reassessDays} days`, `<span class="h2-bar"><i style="width:${pct}%"></i></span>`)}
-      </section>
-      <div class="h2-grid">
-        <div class="stack">
-          ${homeNotesCard()}
-          <section class="card"><div class="card-head"><h2>Recent activity</h2></div>${activityList(6)}</section>
-        </div>
-        <div class="stack">
-          <section class="card"><div class="card-head"><h2>Go to</h2></div><nav class="h2-links" aria-label="Quick links">${links}</nav></section>
-          <section class="card">
-            <div class="card-head"><h2>Trainers</h2><span class="sub">${trainers.length}</span><a class="btn btn-ghost btn-sm right" href="#/training/trainers">All ${ic('chevron')}</a></div>
-            ${trainers.length ? `<ul class="list">${trainers.slice(0, 5).map((p) => {
-              const ts = c.openT.filter((t) => t.trainerId === p.id).map((t) => person(t.traineeId)).filter(Boolean);
-              return `<li>${avatar(p, 'sm')}<div class="grow"><a class="title" href="#/va/${esc(p.id)}" style="text-decoration:none">${esc(p.name)}</a><div class="meta">${ts.map((x) => esc(x.name)).join(', ')}</div></div><span class="pill plain tone-accent">${ts.length}</span></li>`;
-            }).join('')}</ul>` : '<div class="empty" style="padding:22px">No one is training others yet.</div>'}
-          </section>
-        </div>
-      </div>`;
+      <nav class="lp-tiles" aria-label="Sections">${tiles.map(([href, icon, label, sub, tone]) => `<a class="lp-tile" href="${href}"><span class="lp-ico lp-${tone}">${ic(icon)}</span><span class="lp-label">${label}</span><span class="lp-sub">${sub}</span></a>`).join('')}</nav>
+      ${note ? `<section class="card lp-note"><span class="lp-kicker">${note.pinned ? 'Pinned note' : 'Latest note'}</span><p>${esc(note.text)} <span class="muted">— ${esc(note.manager)}, ${ago(note.ts)}</span></p><a class="lp-more" href="#/notes">All notes ${ic('chevron')}</a></section>` : ''}`;
     return { title: 'Home', crumbs: '<b>Home</b>', body };
   }
 
@@ -1457,7 +1444,7 @@
         <td class="hide-sm cl-note" data-clopen="${esc(c.id)}">${note ? `<span class="cl-dot"></span>${esc(note.t.length > 70 ? note.t.slice(0, 70) + '…' : note.t)}` : c.dcReason && clIsDC(c) ? esc(c.dcReason) : '<span class="cl-link faint">+ Note</span>'}</td>
         <td><button type="button" class="icon-btn" data-clopen="${esc(c.id)}" aria-label="Open ${esc(c.client || 'slot')}">${ic('chevron')}</button></td></tr>`;
     });
-    const empty = !DB.clients.length ? `<b>No clients yet</b>Add your first client, or ask Claude to import the monthly sheet.` : f.view === 'dc' ? '<b>No discontinued clients</b>Set a client\'s status to DC to move them here with their history.' : '<b>No clients match these filters</b>';
+    const empty = !DB.clients.length ? `<b>No clients yet</b>Add your first client to get started.` : f.view === 'dc' ? '<b>No discontinued clients</b>Set a client\'s status to DC to move them here with their history.' : '<b>No clients match these filters</b>';
     const opt = (list, v) => list.map(([val, l]) => `<option value="${esc(val)}" ${v === val ? 'selected' : ''}>${esc(l)}</option>`).join('');
     const body = `<div class="page-head"><div><h1>Clients</h1><p>Click a tag to change it, type straight into cells, or open a client for everything else. Only managers and AEs can see this page.</p></div>
         <div class="actions"><button class="btn btn-primary" data-act="cl-add">${ic('plus')}Add client</button></div></div>
