@@ -41,6 +41,8 @@
     info: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5M12 8v.01"/>',
     target: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r=".8"/>',
     sort: '<path d="m8 9 4-4 4 4M8 15l4 4 4-4"/>',
+    clipboard: '<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 2h6v3H9z"/><path d="M9 11h6M9 14.5h4"/>',
+    test: '<path d="M9 4.5H5.5v17h13v-17H15"/><rect x="8" y="2" width="8" height="4" rx="1.5"/><path d="m8.5 11 2.5 2.5L15.5 9"/>',
     chat: '<path d="M4 5.5h16v11H9.5L5 20.5v-4H4z"/><path d="M8 9.5h8M8 12.5h5"/>',
     trash: '<path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13M10 11v5.5M14 11v5.5"/>',
     book: '<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z"/><path d="M4 20.5A2.5 2.5 0 0 0 6.5 23H20v-5"/><path d="M8 7.5h8M8 11h6"/>',
@@ -237,6 +239,7 @@
     d.clients = (d.clients || []).map((c) => Object.assign({ client: '', vaId: '', span: '', shift: '', status: '', pay: '', amount: '', inv: '', paidTill: '', review: '', invoice: '', phone: '', email: '', state: '', tools: '', business: '', signup: '', dcReason: '', created: '' }, c, { notes: Array.isArray(c.notes) ? c.notes : [], history: Array.isArray(c.history) ? c.history : [] })).map((c) => { if (/^\d{4}-\d\d-\d\dT/.test(c.inv)) c.inv = isoDay(new Date(c.inv)); return c; });
     d.responses = d.responses || [];
     d.testResults = d.testResults || [];
+    d.questionBanks = loadBanks();
     d.managerList = (d.managerList || d.settings.managers.map((n) => ({ name: n, email: '', owner: false }))).map((m) => Object.assign({ email: '', owner: false }, m));
     return d;
   }
@@ -447,7 +450,10 @@
     { id: 'home', href: '#/', label: 'Home', icon: 'home' },
     { id: 'team', href: '#/team', label: 'Team', icon: 'team' },
     { id: 'training', href: '#/training', label: 'Training', icon: 'training' },
-    { id: 'matrix', href: '#/matrix', label: 'Competency', icon: 'matrix', short: 'Competency' },
+    { group: 'Competency' },
+    { id: 'matrix', href: '#/matrix', label: 'Skill Assessment', icon: 'matrix', short: 'Skills', parent: 'competency' },
+    { id: 'tests', href: '#/tests', label: 'Test Performance', icon: 'test', short: 'Tests', parent: 'competency' },
+    { group: '_end' },
     { id: 'notes', href: '#/notes', label: 'Team notes', icon: 'chat', short: 'Notes' },
     { id: 'guides', href: '#/guides', label: 'Guidebooks', icon: 'book', short: 'Guides' },
     { id: 'clients', href: '#/clients', label: 'Clients', icon: 'briefcase' },
@@ -460,15 +466,16 @@
   }
 
   function shell(r, crumbs, body) {
-    const section = r.page === 'va' ? 'team' : r.page;
+    const section = r.page === 'va' ? 'team' : r.page === 'tests' ? 'tests' : r.page;
     const tabSection = section === 'users' ? 'settings' : section;
     const unread = unreadNotes().length;
-    const link = (n, mobile) => `<a href="${n.href}" ${section === n.id ? 'aria-current="page"' : ''}>${ic(n.icon)}<span>${mobile && n.short ? n.short : n.label}</span>${n.id === 'notes' && unread ? `<span class="${mobile ? 'dot-count' : 'count count-new'}" title="${unread} new note${unread === 1 ? '' : 's'}">${unread}</span>` : ''}</a>`;
+    const link = (n, mobile) => `<a href="${n.href}" class="${n.parent ? 'nav-sub' : ''}" ${section === n.id ? 'aria-current="page"' : ''}>${ic(n.icon)}<span>${mobile && n.short ? n.short : n.label}</span>${n.id === 'notes' && unread ? `<span class="${mobile ? 'dot-count' : 'count count-new'}" title="${unread} new note${unread === 1 ? '' : 's'}">${unread}</span>` : ''}</a>`;
+    const navItem = (n, mobile) => { if (n.group === '_end') return ''; if (n.group) return `<div class="nav-label">${esc(n.group)}</div>`; return link(n, mobile); };
     return `<div class="shell">
       <aside class="sidebar">
         <a class="brand" href="#/">${MARK}<div><div class="brand-name">${esc(DB.settings.teamName)}</div><div class="brand-sub">Training Portal</div></div></a>
         <nav class="nav" aria-label="Main">
-          ${NAV.map((n) => link(n)).join('')}
+          ${NAV.map((n) => navItem(n)).join('')}
           <div class="nav-label">Admin</div>
           ${link({ id: 'users', href: '#/users', label: 'Users', icon: 'user' })}
           ${link({ id: 'settings', href: '#/settings', label: 'Settings', icon: 'settings' })}
@@ -486,7 +493,7 @@
         </header>
         <main class="page" id="page">${DEMO ? `<div class="banner">${ic('info')}<span>You're viewing <b>sample data</b>. Connect your Google Sheet in <code>config.js</code> to use real VAs.</span></div>` : ''}${body}</main>
       </div>
-      <nav class="tabbar" aria-label="Main">${NAV.map((n) => link(n, true)).join('')}${link({ id: 'settings', href: '#/settings', label: 'Settings', icon: 'settings' }, true)}</nav>
+      <nav class="tabbar" aria-label="Main">${NAV.filter((n) => !n.group).map((n) => link(n, true)).join('')}${link({ id: 'settings', href: '#/settings', label: 'Settings', icon: 'settings' }, true)}</nav>
     </div>`;
   }
 
@@ -497,7 +504,7 @@
     derive();
     const r = route();
     if (r.page !== 'notes') ui.notesNew = null;
-    const pages = { home: pageHome, team: pageTeam, va: pageVA, training: pageTraining, matrix: pageMatrix, notes: pageNotes, guides: pageGuides, clients: pageClients, seating: pageSeating, forms: pageForms, users: pageUsers, settings: pageSettings };
+    const pages = { home: pageHome, team: pageTeam, va: pageVA, training: pageTraining, matrix: pageSkillAssessment, tests: pageTestPerformance, notes: pageNotes, guides: pageGuides, clients: pageClients, seating: pageSeating, forms: pageForms, users: pageUsers, settings: pageSettings };
     const fn = pages[r.page] || pageHome;
     const out = fn(r);
     const y = window.scrollY;
@@ -562,7 +569,8 @@
     const tiles = [
       ['#/team', 'team', 'Team', plural(ap.length, 'active VA'), 'gold'],
       ['#/training', 'training', 'Training', `${c.openT.length} active · ${overdue.length ? `<b class="lp-bad">${overdue.length} overdue</b>` : 'all on schedule'}`, 'blue'],
-      ['#/matrix', 'matrix', 'Competency', c.team != null ? `Team average ${one(c.team)} / 10` : 'Skill assessment & test scores', 'green'],
+      ['#/matrix', 'matrix', 'Skill Assessment', c.team != null ? `Team average ${one(c.team)} / 10` : 'Rate your team\'s skills', 'green'],
+      ['#/tests', 'test', 'Test Performance', `${(DB.questionBanks || []).length} question bank${(DB.questionBanks || []).length === 1 ? '' : 's'}`, 'green'],
       ['#/notes', 'chat', 'Team notes', unread ? `<b class="lp-new">${unread} new</b>` : plural((DB.teamNotes || []).length, 'note'), 'gold'],
       ['#/guides', 'book', 'Guidebooks', 'Skill guides and scripts', 'blue'],
       ['#/clients', 'briefcase', 'Clients', active ? plural(active, 'active client') : 'Who works with whom', 'green'],
@@ -834,10 +842,27 @@
   const pctLvl = (v) => (!v && v !== 0 ? 0 : v >= 86 ? 9 : v >= 71 ? 7 : v >= 41 ? 5 : v >= 1 ? 3 : 0);
   const pctBadge = (v) => v != null ? `<span class="score-badge sc${pctLvl(v)}">${Math.round(v)}%</span>` : `<span class="score-badge sc0">—</span>`;
 
-  function pageMatrix() {
-    const isTests = ui.compView === 'tests';
-    if (isTests) return pageTestPerformance();
-    return pageSkillAssessment();
+  /* ---- Question Bank management ---- */
+  const EXAMPLE_BANK = [
+    {"s":"Topic Name","t":"recall","d":"easy","p":1,"q":"What is the example question stem?","o":["Correct answer goes first","Wrong answer option B","Wrong answer option C","Wrong answer option D"],"e":"Explanation of why the correct answer is right and the others are wrong. (p1)."},
+    {"s":"Topic Name","t":"applied","d":"medium","p":2,"q":"In this scenario, what should the VA do?","o":["The correct action to take","A plausible but incorrect action","Another plausible but incorrect action","A long, convincing wrong answer that looks correct but misinterprets the guidebook rule (p2)."],"e":"The correct action follows the guidebook because... The trap option misreads the rule by... (p2).","trap":true}
+  ];
+  const bankKey = () => 'tt-qbanks|' + (CFG.API_URL || 'demo');
+  const loadBanks = () => { try { return JSON.parse(store.get(bankKey()) || '[]'); } catch(e) { return []; } };
+  const saveBanks = (banks) => { store.set(bankKey(), JSON.stringify(banks)); DB.questionBanks = banks; };
+
+  function validateBank(data) {
+    if (!Array.isArray(data)) return 'File must be a JSON array of question objects.';
+    if (!data.length) return 'The file contains no questions.';
+    const req = ['s','t','d','p','q','o','e'];
+    for (let i = 0; i < data.length; i++) {
+      const q = data[i]; const missing = req.filter((k) => !(k in q));
+      if (missing.length) return `Question ${i+1} is missing fields: ${missing.join(', ')}`;
+      if (!Array.isArray(q.o) || q.o.length !== 4) return `Question ${i+1} must have exactly 4 options in "o".`;
+      if (!['recall','applied','scenario','spot','order'].includes(q.t)) return `Question ${i+1} has invalid type "${q.t}".`;
+      if (!['easy','medium','hard'].includes(q.d)) return `Question ${i+1} has invalid difficulty "${q.d}".`;
+    }
+    return null;
   }
 
   function pageSkillAssessment() {
@@ -864,15 +889,9 @@
       ? cats.map((k) => `<td><span class="score-badge sc${lvl(teamCat(k))}">${teamCat(k) != null ? one(teamCat(k)) : '0'}</span></td>`).join('') + `<td>${badge(c.team, true)}</td>`
       : skills.map((s) => `<td><span class="score-badge sc${lvl(c.skillAvg[s.name])}">${c.skillAvg[s.name] != null ? one(c.skillAvg[s.name]) : '0'}</span></td>`).join('') + `<td>${badge(teamCat(ui.matrixCat), true)}</td>`;
     const body = `
-      <div class="page-head"><div><h1>Competency</h1><p>${overview ? 'Average level per category. Click a category to see its skills.' : 'Every VA against every skill in this category. Click a cell to update a rating.'}</p></div>
+      <div class="page-head"><div><h1>Skill Assessment</h1><p>${overview ? 'Average level per category. Click a category to see its skills.' : 'Every VA against every skill in this category. Click a cell to update a rating.'}</p></div>
         <div class="actions"><div class="legend-10"><span>${SCALE[0].label}</span><span class="ramp">${SCALE.map((s) => `<i class="sc${s.n}" title="${s.n} · ${s.label}: ${s.desc}">${s.n}</i>`).join('')}</span><span>${SCALE[MAX - 1].label}</span></div></div></div>
       <div class="toolbar">
-        <div class="comp-view-switch">
-          <select class="select comp-select" id="comp-view">
-            <option value="skills" selected>Skill Assessment</option>
-            <option value="tests">Test Performance</option>
-          </select>
-        </div>
         <label class="search-field">${ic('search')}<span class="sr-only">Search VAs</span><input class="input" id="mx-q" type="search" placeholder="Filter VAs" value="${esc(ui.matrixQuery)}"></label>
       </div>
       <div class="cat-tabs" role="tablist" aria-label="Category"><button role="tab" aria-selected="${overview}" data-act="mx-cat" data-id="overview">Overview</button>${cats.map((k) => `<button role="tab" aria-selected="${ui.matrixCat === k}" data-act="mx-cat" data-id="${esc(k)}">${esc(k)} <span class="n">${skillsIn(k).length}</span></button>`).join('')}</div>
@@ -881,16 +900,17 @@
         <tfoot><tr><td class="rowhead" style="text-align:left;padding-left:14px">Team average</td>${foot}</tr></tfoot>
       </table></div></section>`;
     return {
-      title: 'Competency', crumbs: overview ? '<b>Competency</b> · Skill Assessment' : `<a href="#/matrix" data-act="mx-cat" data-id="overview">Competency</a><span>/</span><b>${esc(ui.matrixCat)}</b>`, body,
-      after() {
-        $('#mx-q').addEventListener('change', (e) => { ui.matrixQuery = e.target.value; render(); });
-        $('#comp-view').addEventListener('change', (e) => { ui.compView = e.target.value; render(); });
-      },
+      title: 'Skill Assessment', crumbs: overview ? '<a href="#/matrix">Competency</a><span>/</span><b>Skill Assessment</b>' : `<a href="#/matrix">Competency</a><span>/</span><a href="#/matrix" data-act="mx-cat" data-id="overview">Skill Assessment</a><span>/</span><b>${esc(ui.matrixCat)}</b>`, body,
+      after() { $('#mx-q').addEventListener('change', (e) => { ui.matrixQuery = e.target.value; render(); }); },
     };
   }
 
   function pageTestPerformance() {
-    const guidebooks = TEST_GUIDEBOOKS();
+    const banks = DB.questionBanks || [];
+    const guidebooks = banks.map((b) => b.name);
+    if (!guidebooks.length && (DB.testResults || []).some((r) => r.guidebook)) {
+      (DB.testResults || []).forEach((r) => { if (r.guidebook && !guidebooks.includes(r.guidebook)) guidebooks.push(r.guidebook); });
+    }
     const overview = ui.testCat === 'overview';
     if (!overview && !guidebooks.includes(ui.testCat)) ui.testCat = 'overview';
     const q = ui.matrixQuery.trim().toLowerCase();
@@ -898,51 +918,102 @@
     const topics = overview ? [] : testTopics(ui.testCat);
     const hasData = (DB.testResults || []).length > 0;
 
-    const head = overview
-      ? `<tr><th class="rowhead" style="vertical-align:bottom;padding:10px 14px">VA</th>${guidebooks.map((g) => `<th class="sk"><button class="sk-link" data-act="test-cat" data-id="${esc(g)}" title="Open ${esc(g)}">${esc(g)}</button></th>`).join('')}<th class="cat" style="vertical-align:bottom;text-align:center">OVERALL</th></tr>`
-      : `<tr><th class="rowhead" style="vertical-align:bottom;padding:10px 14px">VA</th>${topics.map((t) => `<th class="sk" title="${esc(t)}">${esc(t)}</th>`).join('')}<th class="cat" style="vertical-align:bottom;text-align:center">Avg</th></tr>`;
+    /* Question banks list */
+    const bankCards = banks.length ? banks.map((b) => {
+      const topicSet = new Set(b.questions.map((q) => q.s));
+      const trapCount = b.questions.filter((q) => q.trap).length;
+      return `<li class="qbank-item">
+        <div class="qbank-info"><span class="qbank-name">${esc(b.name)}</span>
+          <span class="qbank-meta">${b.questions.length} questions · ${topicSet.size} topics · ${trapCount} traps · added ${fmt(b.added, { day: 'numeric', month: 'short' })}</span></div>
+        <div class="qbank-actions"><button class="btn btn-sm btn-ghost btn-danger" data-act="qbank-del" data-id="${esc(b.id)}">${ic('trash')}Remove</button></div></li>`;
+    }).join('') : '';
 
-    const rows = people.map((p) => {
-      const cells = overview
-        ? guidebooks.map((g) => { const v = testScore(p.id, g); return `<td class="cell"><button class="sc${pctLvl(v)}" data-act="test-cat" data-id="${esc(g)}" aria-label="${esc(p.name)}, ${esc(g)}: ${v != null ? Math.round(v) + '%' : 'not taken'}">${v != null ? Math.round(v) + '%' : '—'}</button></td>`; }).join('')
-        : topics.map((t) => { const v = testTopicScore(p.id, ui.testCat, t); return `<td class="cell"><span class="score-badge sc${pctLvl(v)}">${v != null ? Math.round(v) + '%' : '—'}</span></td>`; }).join('');
-      const avg = overview ? testOverall(p.id) : testScore(p.id, ui.testCat);
-      return `<tr><th class="rowhead" scope="row"><a class="person" href="#/va/${esc(p.id)}" style="text-decoration:none">${avatar(p, 'sm')}<span><span class="nm" style="font-weight:600;display:block">${esc(p.name)}</span><span class="rl">${esc(p.role)}</span></span></a></th>${cells}<td class="cell">${pctBadge(avg)}</td></tr>`;
-    }).join('');
+    const banksSection = `<section class="card qbank-section">
+      <div class="card-head"><h2>Question Banks</h2><span class="sub">${banks.length} bank${banks.length === 1 ? '' : 's'} uploaded</span>
+        <div style="margin-left:auto;display:flex;gap:8px"><button class="btn btn-sm btn-ghost" data-act="qbank-example">${ic('download')}Example format</button><button class="btn btn-sm btn-primary" data-act="qbank-add">${ic('upload')}Add question bank</button></div></div>
+      ${banks.length ? `<ul class="list qbank-list">${bankCards}</ul>` : '<div class="empty"><b>No question banks yet</b>Upload a JSON file to get started. Click "Example format" to download a sample file showing the required structure.</div>'}
+    </section>`;
 
-    const foot = overview
-      ? guidebooks.map((g) => { const v = testTeamAvg(g); return `<td>${pctBadge(v)}</td>`; }).join('') + `<td>${pctBadge(people.map((p) => testOverall(p.id)).filter((x) => x != null).reduce((a, b, _, arr) => a + b / arr.length, 0) || null)}</td>`
-      : topics.map((t) => { const v = testTopicTeamAvg(ui.testCat, t); return `<td>${pctBadge(v)}</td>`; }).join('') + `<td>${pctBadge(testTeamAvg(ui.testCat))}</td>`;
+    /* Score grid (only if there are results) */
+    let gridHtml = '';
+    if (hasData && guidebooks.length) {
+      const head = overview
+        ? `<tr><th class="rowhead" style="vertical-align:bottom;padding:10px 14px">VA</th>${guidebooks.map((g) => `<th class="sk"><button class="sk-link" data-act="test-cat" data-id="${esc(g)}" title="Open ${esc(g)}">${esc(g)}</button></th>`).join('')}<th class="cat" style="vertical-align:bottom;text-align:center">OVERALL</th></tr>`
+        : `<tr><th class="rowhead" style="vertical-align:bottom;padding:10px 14px">VA</th>${topics.map((t) => `<th class="sk" title="${esc(t)}">${esc(t)}</th>`).join('')}<th class="cat" style="vertical-align:bottom;text-align:center">Avg</th></tr>`;
+      const rows = people.map((p) => {
+        const cells = overview
+          ? guidebooks.map((g) => { const v = testScore(p.id, g); return `<td class="cell"><button class="sc${pctLvl(v)}" data-act="test-cat" data-id="${esc(g)}" aria-label="${esc(p.name)}, ${esc(g)}: ${v != null ? Math.round(v) + '%' : 'not taken'}">${v != null ? Math.round(v) + '%' : '—'}</button></td>`; }).join('')
+          : topics.map((t) => { const v = testTopicScore(p.id, ui.testCat, t); return `<td class="cell"><span class="score-badge sc${pctLvl(v)}">${v != null ? Math.round(v) + '%' : '—'}</span></td>`; }).join('');
+        const avg = overview ? testOverall(p.id) : testScore(p.id, ui.testCat);
+        return `<tr><th class="rowhead" scope="row"><a class="person" href="#/va/${esc(p.id)}" style="text-decoration:none">${avatar(p, 'sm')}<span><span class="nm" style="font-weight:600;display:block">${esc(p.name)}</span><span class="rl">${esc(p.role)}</span></span></a></th>${cells}<td class="cell">${pctBadge(avg)}</td></tr>`;
+      }).join('');
+      const foot = overview
+        ? guidebooks.map((g) => { const v = testTeamAvg(g); return `<td>${pctBadge(v)}</td>`; }).join('') + `<td>${pctBadge(people.map((p) => testOverall(p.id)).filter((x) => x != null).reduce((a, b, _, arr) => a + b / arr.length, 0) || null)}</td>`
+        : topics.map((t) => { const v = testTopicTeamAvg(ui.testCat, t); return `<td>${pctBadge(v)}</td>`; }).join('') + `<td>${pctBadge(testTeamAvg(ui.testCat))}</td>`;
+      gridHtml = `
+        <div class="cat-tabs" role="tablist" aria-label="Guidebook" style="margin-top:20px"><button role="tab" aria-selected="${overview}" data-act="test-cat" data-id="overview">Overview</button>${guidebooks.map((g) => `<button role="tab" aria-selected="${ui.testCat === g}" data-act="test-cat" data-id="${esc(g)}">${esc(g)}</button>`).join('')}</div>
+        <section class="card"><div class="matrix-wrap"><table class="matrix ${overview ? 'overview' : ''}">
+          <thead>${head}</thead><tbody>${rows}</tbody>
+          <tfoot><tr><td class="rowhead" style="text-align:left;padding-left:14px">Team average</td>${foot}</tr></tfoot>
+        </table></div></section>`;
+    }
 
     const legendHtml = `<div class="legend-pct"><span class="score-badge sc3" style="font-size:11px">0–40%</span><span class="score-badge sc5" style="font-size:11px">41–70%</span><span class="score-badge sc7" style="font-size:11px">71–85%</span><span class="score-badge sc9" style="font-size:11px">86–100%</span></div>`;
 
-    const emptyMsg = !hasData ? `<section class="card" style="margin-top:16px"><div class="empty"><b>No test results yet</b>Create an exam and assign it to your team. Results will appear here automatically.</div></section>` : '';
-
     const body = `
-      <div class="page-head"><div><h1>Competency</h1><p>${overview ? 'Best exam score per guidebook. Click a guidebook to see topic-level breakdown.' : `Topic-level scores for ${esc(ui.testCat)}. Best attempt per VA.`}</p></div>
+      <div class="page-head"><div><h1>Test Performance</h1><p>${overview ? 'Manage question banks and view exam scores per guidebook.' : `Topic-level scores for ${esc(ui.testCat)}. Best attempt per VA.`}</p></div>
         <div class="actions">${legendHtml}</div></div>
       <div class="toolbar">
-        <div class="comp-view-switch">
-          <select class="select comp-select" id="comp-view">
-            <option value="skills">Skill Assessment</option>
-            <option value="tests" selected>Test Performance</option>
-          </select>
-        </div>
         <label class="search-field">${ic('search')}<span class="sr-only">Search VAs</span><input class="input" id="mx-q" type="search" placeholder="Filter VAs" value="${esc(ui.matrixQuery)}"></label>
       </div>
-      <div class="cat-tabs" role="tablist" aria-label="Guidebook"><button role="tab" aria-selected="${overview}" data-act="test-cat" data-id="overview">Overview</button>${guidebooks.map((g) => `<button role="tab" aria-selected="${ui.testCat === g}" data-act="test-cat" data-id="${esc(g)}">${esc(g)}</button>`).join('')}</div>
-      ${hasData ? `<section class="card"><div class="matrix-wrap"><table class="matrix ${overview ? 'overview' : ''}">
-        <thead>${head}</thead><tbody>${rows}</tbody>
-        <tfoot><tr><td class="rowhead" style="text-align:left;padding-left:14px">Team average</td>${foot}</tr></tfoot>
-      </table></div></section>` : emptyMsg}`;
+      ${banksSection}${gridHtml}`;
 
     return {
-      title: 'Competency', crumbs: overview ? '<b>Competency</b> · Test Performance' : `<a href="#/matrix" data-act="test-cat" data-id="overview">Competency</a><span>/</span><b>${esc(ui.testCat)}</b>`, body,
+      title: 'Test Performance', crumbs: overview ? '<a href="#/tests">Competency</a><span>/</span><b>Test Performance</b>' : `<a href="#/tests">Competency</a><span>/</span><a href="#/tests" data-act="test-cat" data-id="overview">Test Performance</a><span>/</span><b>${esc(ui.testCat)}</b>`, body,
       after() {
-        $('#mx-q').addEventListener('change', (e) => { ui.matrixQuery = e.target.value; render(); });
-        $('#comp-view').addEventListener('change', (e) => { ui.compView = e.target.value; render(); });
+        const mqEl = $('#mx-q');
+        if (mqEl) mqEl.addEventListener('change', (e) => { ui.matrixQuery = e.target.value; render(); });
       },
     };
+  }
+
+  /* Upload question bank dialog */
+  function qbankAddDialog() {
+    modal({
+      title: 'Add question bank', submit: 'Upload', wide: false,
+      body: `<label class="field"><span>Bank name</span><input class="input" name="bankName" required placeholder="e.g. Transaction Coordination"></label>
+        <label class="field"><span>JSON file</span><input class="input" type="file" name="bankFile" accept=".json" required>
+        <small>Upload the JSON array of questions. <button type="button" class="link" data-act="qbank-example" style="font-size:inherit;text-decoration:underline;border:0;background:0;cursor:pointer;color:var(--accent)">Download example format</button></small></label>`,
+      onSubmit(f) {
+        const name = String(f.get('bankName')).trim();
+        const file = f.get('bankFile');
+        if (!name) { toast('Enter a bank name', true); return; }
+        if (!file || !file.size) { toast('Choose a JSON file', true); return; }
+        const reader = new FileReader();
+        reader.onload = () => {
+          try {
+            const data = JSON.parse(reader.result);
+            const err = validateBank(data);
+            if (err) { toast(err, true); return; }
+            const banks = loadBanks();
+            if (banks.find((b) => b.name === name)) { toast(`A bank named "${name}" already exists`, true); return; }
+            banks.push({ id: 'qb' + uid(), name, questions: data, added: new Date().toISOString(), count: data.length });
+            saveBanks(banks);
+            toast(`${name}: ${data.length} questions uploaded`);
+            render();
+          } catch(e) { toast('Invalid JSON file: ' + e.message, true); }
+        };
+        reader.readAsText(file);
+      },
+    });
+  }
+
+  function qbankDownloadExample() {
+    const json = JSON.stringify(EXAMPLE_BANK, null, 2);
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a'); a.href = url; a.download = 'question-bank-example.json';
+    document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
   }
 
   /* ------------------------------------------------------------------ Team notes
@@ -2522,7 +2593,10 @@
     switch (el.dataset.act) {
       case 'rate': return rateDialog(id, el.dataset.cat);
       case 'mx-cat': e.preventDefault(); ui.matrixCat = id; render.keepScroll = false; if (location.hash !== '#/matrix') location.hash = '#/matrix'; else render(); return;
-      case 'test-cat': e.preventDefault(); ui.testCat = id; render.keepScroll = false; if (location.hash !== '#/matrix') location.hash = '#/matrix'; else render(); return;
+      case 'test-cat': e.preventDefault(); ui.testCat = id; render.keepScroll = false; if (location.hash !== '#/tests') location.hash = '#/tests'; else render(); return;
+      case 'qbank-add': return qbankAddDialog();
+      case 'qbank-example': return qbankDownloadExample();
+      case 'qbank-del': { if (!confirm('Remove this question bank? Existing exam results will not be deleted.')) return; const banks = loadBanks().filter((b) => b.id !== id); saveBanks(banks); toast('Question bank removed'); render(); return; }
       case 'assign': return trainingDialog({ traineeId: id });
       case 'assign-as-trainer': return trainingDialog({ trainerId: id });
       case 'new-training': return trainingDialog({});
