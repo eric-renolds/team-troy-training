@@ -370,17 +370,35 @@ table.matrix { border-collapse: separate; border-spacing: 0; font-size: 13px; }
 .qbank-actions { display: flex; gap: 6px; flex-shrink: 0; }
 
 /* ---------- Question Bank Viewer ---------- */
-.qv-stats { display: flex; gap: 8px; margin-bottom: 16px; flex-wrap: wrap; }
-.qv-stat { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 10px 16px; min-width: 80px; text-align: center; }
-.qv-stat-n { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--ink); }
-.qv-stat-l { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; margin-top: 2px; }
-.qv-filters { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
-.qv-select { font-size: 13px; padding: 6px 28px 6px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); cursor: pointer; appearance: none; -webkit-appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23666' stroke-width='2'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 8px center; }
-.qv-select:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
-.qv-trap-toggle { font-size: 13px; display: flex; align-items: center; gap: 5px; cursor: pointer; white-space: nowrap; }
-.qv-search { flex: 1; min-width: 160px; }
+/* Filter block (Variant C — color-coded chips) */
+.qv-filter-block { background: var(--surface-2); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin-bottom: 16px; }
+.qv-chip-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.qv-chip-row-2 { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.qv-chip { font-size: 12px; font-weight: 600; padding: 6px 14px; border-radius: 20px; border: 1.5px solid transparent; cursor: pointer; transition: all .15s; background: none; }
+.qv-chip:hover { filter: brightness(0.95); }
+/* All chip */
+.qv-chip-all { background: var(--surface); border-color: var(--line); color: var(--muted); }
+.qv-chip-all.active { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+/* Difficulty chips */
+.qv-chip-easy { background: #e8f5e9; color: #2e7d32; border-color: #a5d6a7; }
+.qv-chip-easy.active { background: #2e7d32; color: #fff; border-color: #2e7d32; }
+.qv-chip-medium { background: #fff8e1; color: #e65100; border-color: #ffe082; }
+.qv-chip-medium.active { background: #e65100; color: #fff; border-color: #e65100; }
+.qv-chip-hard { background: #ffebee; color: #c62828; border-color: #ef9a9a; }
+.qv-chip-hard.active { background: #c62828; color: #fff; border-color: #c62828; }
+/* Trap chip */
+.qv-chip-trap { background: #e3f2fd; color: #1565c0; border-color: #90caf9; }
+.qv-chip-trap.active { background: #1565c0; color: #fff; border-color: #1565c0; }
+/* Type chips */
+.qv-chip-type { background: var(--surface); border-color: var(--line); color: var(--muted); }
+.qv-chip-type:hover { border-color: var(--line-2); color: var(--ink); }
+.qv-chip-type.active { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+
+/* Toolbar */
 .qv-toolbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; font-size: 13px; color: var(--muted); }
-.qv-showing { font-weight: 600; color: var(--accent); }
+.qv-showing { font-weight: 600; color: var(--accent); margin-right: 8px; }
+
+/* Question cards */
 .qv-list { display: flex; flex-direction: column; gap: 12px; }
 .qv-card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; position: relative; transition: border-color .15s; }
 .qv-card:hover { border-color: var(--line-2); }
@@ -397,6 +415,7 @@ table.matrix { border-collapse: separate; border-spacing: 0; font-size: 13px; }
 .qv-explain { display: none; margin-top: 12px; padding: 12px 14px; background: var(--surface-2); border-radius: 8px; border-left: 3px solid var(--accent); }
 .qv-explain-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; color: var(--accent); margin-bottom: 4px; }
 .qv-explain-text { font-size: 13px; line-height: 1.5; color: var(--ink-2); }
+/* Revealed state */
 .qv-card.revealed .qv-correct { background: #e8f5e9; border-color: #66bb6a; }
 .qv-card.revealed .qv-correct .qv-letter { color: #2e7d32; }
 .qv-card.revealed .qv-wrong { opacity: .55; }
@@ -404,6 +423,7 @@ table.matrix { border-collapse: separate; border-spacing: 0; font-size: 13px; }
 .qv-card.revealed .qv-explain { display: block; }
 .qv-card.revealed .qv-toggle { display: none; }
 .qv-toggle { margin-top: 10px; }
+/* Pagination */
 .qv-pagination { display: flex; gap: 4px; align-items: center; justify-content: center; padding: 20px 0; flex-wrap: wrap; }
 .qv-dots { color: var(--muted); padding: 0 4px; }
 
