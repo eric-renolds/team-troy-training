@@ -219,7 +219,7 @@
   let MEINFO = null; // { name, email, owner }
   let TOKEN = DEMO ? '' : store.get('tt-session') || ''; // portal session (7 days), issued after Google sign-in
   const LOGIN_URL = String(CFG.LOGIN_URL || '').trim();
-  const ui = { teamFilter: 'all', teamQuery: '', teamSort: 'name', trainView: 'board', trainQuery: '', matrixCat: 'overview', openCats: {}, matrixQuery: '', vaTab: 'overview', compView: 'skills', testCat: 'overview' };
+  const ui = { teamFilter: 'all', teamQuery: '', teamSort: 'name', trainView: 'board', trainQuery: '', matrixCat: 'overview', openCats: {}, matrixQuery: '', vaTab: 'overview', compView: 'skills', testCat: 'overview', qvPage: 1, qvTopic: '', qvDiff: '', qvType: '', qvTrap: false, qvSearch: '', qvShuffle: {} };
   let C = null; // derived cache
   let REV = null; // server revision we last loaded (live sync)
 
@@ -514,7 +514,7 @@
     derive();
     const r = route();
     if (r.page !== 'notes') ui.notesNew = null;
-    const pages = { home: pageHome, team: pageTeam, va: pageVA, training: pageTraining, matrix: pageSkillAssessment, tests: pageTestPerformance, notes: pageNotes, guides: pageGuides, clients: pageClients, seating: pageSeating, forms: pageForms, users: pageUsers, settings: pageSettings };
+    const pages = { home: pageHome, team: pageTeam, va: pageVA, training: pageTraining, matrix: pageSkillAssessment, tests: (r) => r.id === 'view' && r.sub ? pageQBankViewer(r.sub) : pageTestPerformance(), notes: pageNotes, guides: pageGuides, clients: pageClients, seating: pageSeating, forms: pageForms, users: pageUsers, settings: pageSettings };
     const fn = pages[r.page] || pageHome;
     const out = fn(r);
     const y = window.scrollY;
@@ -935,7 +935,7 @@
       return `<li class="qbank-item">
         <div class="qbank-info"><span class="qbank-name">${esc(b.name)}</span>
           <span class="qbank-meta">${b.questions.length} questions · ${topicSet.size} topics · ${trapCount} traps · added ${fmt(b.added, { day: 'numeric', month: 'short' })}</span></div>
-        <div class="qbank-actions"><button class="btn btn-sm btn-ghost btn-danger" data-act="qbank-del" data-id="${esc(b.id)}">${ic('trash')}Remove</button></div></li>`;
+        <div class="qbank-actions"><button class="btn btn-sm" data-act="qbank-view" data-id="${esc(b.id)}">${ic('eye')}View</button><button class="btn btn-sm btn-ghost btn-danger" data-act="qbank-del" data-id="${esc(b.id)}">${ic('trash')}Remove</button></div></li>`;
     }).join('') : '';
 
     const banksSection = `<section class="card qbank-section">
@@ -1024,6 +1024,131 @@
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a'); a.href = url; a.download = 'question-bank-example.json';
     document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+  }
+
+  /* ------------------------------------------------------------------ Question Bank Viewer */
+  function shuffleOpts(qIdx, opts) {
+    // Deterministic shuffle per question index using a seed so it stays stable per session
+    const key = 'q' + qIdx;
+    if (ui.qvShuffle[key]) return ui.qvShuffle[key];
+    const arr = opts.map((o, i) => ({ text: o, correct: i === 0 }));
+    // Fisher-Yates with simple seed
+    let seed = qIdx * 2654435761 >>> 0;
+    const rand = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+    for (let i = arr.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [arr[i], arr[j]] = [arr[j], arr[i]]; }
+    const letters = ['A', 'B', 'C', 'D'];
+    const result = arr.map((o, i) => ({ letter: letters[i], text: o.text, correct: o.correct }));
+    ui.qvShuffle[key] = result;
+    return result;
+  }
+
+  function pageQBankViewer(bankId) {
+    const bank = (DB.questionBanks || []).find((b) => b.id === bankId);
+    if (!bank) return { title: 'Not found', crumbs: '<a href="#/tests">Test Performance</a><span>/</span><b>Not found</b>', body: '<section class="card"><div class="empty"><b>Question bank not found</b></div></section>' };
+
+    const allQs = bank.questions;
+    const allTopics = [...new Set(allQs.map((q) => q.s))].sort();
+    const PER_PAGE = 25;
+
+    // Apply filters
+    let filtered = allQs.map((q, i) => ({ ...q, _idx: i }));
+    if (ui.qvTopic) filtered = filtered.filter((q) => q.s === ui.qvTopic);
+    if (ui.qvDiff) filtered = filtered.filter((q) => q.d === ui.qvDiff);
+    if (ui.qvType) filtered = filtered.filter((q) => q.t === ui.qvType);
+    if (ui.qvTrap) filtered = filtered.filter((q) => q.trap);
+    if (ui.qvSearch) { const s = ui.qvSearch.toLowerCase(); filtered = filtered.filter((q) => q.q.toLowerCase().includes(s) || q.o.some((o) => o.toLowerCase().includes(s))); }
+
+    const totalPages = Math.max(1, Math.ceil(filtered.length / PER_PAGE));
+    const page = Math.min(ui.qvPage, totalPages);
+    const start = (page - 1) * PER_PAGE;
+    const pageQs = filtered.slice(start, start + PER_PAGE);
+
+    // Stats
+    const topicCounts = {};
+    allQs.forEach((q) => { topicCounts[q.s] = (topicCounts[q.s] || 0) + 1; });
+    const diffCounts = { easy: 0, medium: 0, hard: 0 };
+    allQs.forEach((q) => { diffCounts[q.d] = (diffCounts[q.d] || 0) + 1; });
+    const trapCount = allQs.filter((q) => q.trap).length;
+    const typeCounts = {};
+    allQs.forEach((q) => { typeCounts[q.t] = (typeCounts[q.t] || 0) + 1; });
+
+    const statsBar = `<div class="qv-stats">
+      <div class="qv-stat"><div class="qv-stat-n">${allQs.length}</div><div class="qv-stat-l">Total</div></div>
+      <div class="qv-stat"><div class="qv-stat-n">${allTopics.length}</div><div class="qv-stat-l">Topics</div></div>
+      <div class="qv-stat"><div class="qv-stat-n">${diffCounts.easy}</div><div class="qv-stat-l">Easy</div></div>
+      <div class="qv-stat"><div class="qv-stat-n">${diffCounts.medium}</div><div class="qv-stat-l">Medium</div></div>
+      <div class="qv-stat"><div class="qv-stat-n">${diffCounts.hard}</div><div class="qv-stat-l">Hard</div></div>
+      <div class="qv-stat"><div class="qv-stat-n">${trapCount}</div><div class="qv-stat-l">Traps</div></div>
+    </div>`;
+
+    // Difficulty & type labels
+    const diffLabel = { easy: 'Easy', medium: 'Medium', hard: 'Hard' };
+    const diffTone = { easy: 'tone-good', medium: 'tone-warn', hard: 'tone-bad' };
+    const typeLabel = { recall: 'Recall', applied: 'Applied', scenario: 'Scenario', spot: 'Spot the error', order: 'Order' };
+
+    // Question cards
+    const cards = pageQs.map((q) => {
+      const num = q._idx + 1;
+      const opts = shuffleOpts(q._idx, q.o);
+      return `<div class="qv-card" data-idx="${q._idx}">
+        <div class="qv-card-head">
+          <span class="qv-num">#${num}</span>
+          <span class="pill plain">${esc(q.s)}</span>
+          <span class="pill plain ${diffTone[q.d]}">${diffLabel[q.d]}</span>
+          <span class="pill plain tone-info">${typeLabel[q.t] || q.t}</span>
+          ${q.trap ? '<span class="pill plain tone-accent">Trap</span>' : ''}
+          <span class="qv-page">p${q.p}</span>
+        </div>
+        <div class="qv-stem">${esc(q.q)}</div>
+        <div class="qv-opts">${opts.map((o) => `<div class="qv-opt${o.correct ? ' qv-correct' : ' qv-wrong'}"><span class="qv-letter">${o.letter}</span><span class="qv-text">${esc(o.text)}</span>${o.correct ? '<span class="qv-check">' + ic('check') + '</span>' : ''}</div>`).join('')}</div>
+        <div class="qv-explain"><div class="qv-explain-label">Explanation</div><div class="qv-explain-text">${esc(q.e)}</div></div>
+        <button class="btn btn-sm btn-ghost qv-toggle" data-act="qv-reveal">${ic('eye')}Show answer</button>
+      </div>`;
+    }).join('');
+
+    // Pagination
+    let paginationHtml = '';
+    if (totalPages > 1) {
+      const btns = [];
+      if (page > 1) btns.push(`<button class="btn btn-sm btn-ghost" data-act="qv-page" data-id="${page - 1}">&laquo; Prev</button>`);
+      const range = [];
+      for (let i = 1; i <= totalPages; i++) {
+        if (i === 1 || i === totalPages || (i >= page - 2 && i <= page + 2)) range.push(i);
+        else if (range[range.length - 1] !== '...') range.push('...');
+      }
+      range.forEach((p) => { if (p === '...') btns.push('<span class="qv-dots">…</span>'); else btns.push(`<button class="btn btn-sm ${p === page ? 'btn-primary' : 'btn-ghost'}" data-act="qv-page" data-id="${p}">${p}</button>`); });
+      if (page < totalPages) btns.push(`<button class="btn btn-sm btn-ghost" data-act="qv-page" data-id="${page + 1}">Next &raquo;</button>`);
+      paginationHtml = `<div class="qv-pagination">${btns.join('')}</div>`;
+    }
+
+    // Filter bar
+    const filterBar = `<div class="qv-filters">
+      <select class="select qv-select" id="qv-topic"><option value="">All topics</option>${allTopics.map((t) => `<option value="${esc(t)}" ${ui.qvTopic === t ? 'selected' : ''}>${esc(t)} (${topicCounts[t]})</option>`).join('')}</select>
+      <select class="select qv-select" id="qv-diff"><option value="">All difficulties</option><option value="easy" ${ui.qvDiff === 'easy' ? 'selected' : ''}>Easy (${diffCounts.easy})</option><option value="medium" ${ui.qvDiff === 'medium' ? 'selected' : ''}>Medium (${diffCounts.medium})</option><option value="hard" ${ui.qvDiff === 'hard' ? 'selected' : ''}>Hard (${diffCounts.hard})</option></select>
+      <select class="select qv-select" id="qv-type"><option value="">All types</option>${Object.keys(typeCounts).sort().map((t) => `<option value="${esc(t)}" ${ui.qvType === t ? 'selected' : ''}>${typeLabel[t] || t} (${typeCounts[t]})</option>`).join('')}</select>
+      <label class="qv-trap-toggle"><input type="checkbox" id="qv-trap" ${ui.qvTrap ? 'checked' : ''}> Traps only</label>
+      <label class="search-field qv-search">${ic('search')}<input class="input" id="qv-q" type="search" placeholder="Search questions…" value="${esc(ui.qvSearch)}"></label>
+    </div>`;
+
+    const showing = filtered.length === allQs.length ? '' : `<span class="qv-showing">Showing ${filtered.length} of ${allQs.length}</span>`;
+
+    const body = `
+      <div class="page-head"><div><h1>${esc(bank.name)}</h1><p>Question bank viewer · ${bank.questions.length} questions</p></div>
+        <div class="actions"><button class="btn btn-ghost" data-act="qv-reveal-all" data-on="false">${ic('eye')}Show all answers</button></div></div>
+      ${statsBar}${filterBar}
+      <div class="qv-toolbar">${showing}<span class="qv-count">${filtered.length} question${filtered.length === 1 ? '' : 's'}${totalPages > 1 ? ` · page ${page} of ${totalPages}` : ''}</span></div>
+      ${cards ? `<div class="qv-list">${cards}</div>` : '<section class="card"><div class="empty"><b>No questions match your filters</b></div></section>'}
+      ${paginationHtml}`;
+
+    return {
+      title: bank.name, crumbs: `<a href="#/tests">Test Performance</a><span>/</span><b>${esc(bank.name)}</b>`, body,
+      after() {
+        const bind = (id, key) => { const el = $('#' + id); if (el) el.addEventListener('change', () => { ui[key] = el.type === 'checkbox' ? el.checked : el.value; ui.qvPage = 1; render(); }); };
+        bind('qv-topic', 'qvTopic'); bind('qv-diff', 'qvDiff'); bind('qv-type', 'qvType'); bind('qv-trap', 'qvTrap');
+        const sq = $('#qv-q');
+        if (sq) { let t; sq.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => { ui.qvSearch = sq.value; ui.qvPage = 1; render(); }, 300); }); }
+      },
+    };
   }
 
   /* ------------------------------------------------------------------ Team notes
@@ -2607,7 +2732,11 @@
       case 'test-cat': e.preventDefault(); ui.testCat = id; render.keepScroll = false; if (location.hash !== '#/tests') location.hash = '#/tests'; else render(); return;
       case 'qbank-add': return qbankAddDialog();
       case 'qbank-example': return qbankDownloadExample();
+      case 'qbank-view': location.hash = '#/tests/view/' + id; return;
       case 'qbank-del': { if (!confirm('Remove this question bank? Existing exam results will not be deleted.')) return; const banks = loadBanks().filter((b) => b.id !== id); saveBanks(banks); toast('Question bank removed'); render(); return; }
+      case 'qv-page': { e.preventDefault(); ui.qvPage = Number(id) || 1; render.keepScroll = false; render(); return; }
+      case 'qv-reveal': { const card = el.closest('.qv-card'); if (card) card.classList.toggle('revealed'); return; }
+      case 'qv-reveal-all': { const on = el.dataset.on !== 'true'; $$('.qv-card').forEach((c) => c.classList.toggle('revealed', on)); el.dataset.on = on; el.textContent = on ? 'Hide all answers' : 'Show all answers'; return; }
       case 'assign': return trainingDialog({ traineeId: id });
       case 'assign-as-trainer': return trainingDialog({ trainerId: id });
       case 'new-training': return trainingDialog({});
