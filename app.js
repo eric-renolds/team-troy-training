@@ -450,10 +450,10 @@
     { id: 'home', href: '#/', label: 'Home', icon: 'home' },
     { id: 'team', href: '#/team', label: 'Team', icon: 'team' },
     { id: 'training', href: '#/training', label: 'Training', icon: 'training' },
-    { group: 'Competency' },
-    { id: 'matrix', href: '#/matrix', label: 'Skill Assessment', icon: 'matrix', short: 'Skills', parent: 'competency' },
-    { id: 'tests', href: '#/tests', label: 'Test Performance', icon: 'test', short: 'Tests', parent: 'competency' },
-    { group: '_end' },
+    { id: 'competency', label: 'Competency', icon: 'matrix', children: [
+      { id: 'matrix', href: '#/matrix', label: 'Skill Assessment' },
+      { id: 'tests', href: '#/tests', label: 'Test Performance' },
+    ]},
     { id: 'notes', href: '#/notes', label: 'Team notes', icon: 'chat', short: 'Notes' },
     { id: 'guides', href: '#/guides', label: 'Guidebooks', icon: 'book', short: 'Guides' },
     { id: 'clients', href: '#/clients', label: 'Clients', icon: 'briefcase' },
@@ -469,8 +469,18 @@
     const section = r.page === 'va' ? 'team' : r.page === 'tests' ? 'tests' : r.page;
     const tabSection = section === 'users' ? 'settings' : section;
     const unread = unreadNotes().length;
-    const link = (n, mobile) => `<a href="${n.href}" class="${n.parent ? 'nav-sub' : ''}" ${section === n.id ? 'aria-current="page"' : ''}>${ic(n.icon)}<span>${mobile && n.short ? n.short : n.label}</span>${n.id === 'notes' && unread ? `<span class="${mobile ? 'dot-count' : 'count count-new'}" title="${unread} new note${unread === 1 ? '' : 's'}">${unread}</span>` : ''}</a>`;
-    const navItem = (n, mobile) => { if (n.group === '_end') return ''; if (n.group) return `<div class="nav-label">${esc(n.group)}</div>`; return link(n, mobile); };
+    const compOpen = section === 'matrix' || section === 'tests';
+    const link = (n, mobile) => `<a href="${n.href}" ${section === n.id ? 'aria-current="page"' : ''}>${n.icon ? ic(n.icon) : ''}<span>${mobile && n.short ? n.short : n.label}</span>${n.id === 'notes' && unread ? `<span class="${mobile ? 'dot-count' : 'count count-new'}" title="${unread} new note${unread === 1 ? '' : 's'}">${unread}</span>` : ''}</a>`;
+    const navItem = (n, mobile) => {
+      if (n.children) {
+        const open = n.children.some((c) => section === c.id);
+        return `<div class="nav-parent${open ? ' open' : ''}">
+          <button type="button" class="nav-toggle" data-act="nav-toggle" data-id="${esc(n.id)}" ${open ? 'aria-expanded="true"' : 'aria-expanded="false"'}>${ic(n.icon)}<span>${esc(n.label)}</span><svg class="nav-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></button>
+          <div class="nav-children">${n.children.map((c) => `<a href="${c.href}" class="nav-child" ${section === c.id ? 'aria-current="page"' : ''}><span>${esc(c.label)}</span></a>`).join('')}</div>
+        </div>`;
+      }
+      return link(n, mobile);
+    };
     return `<div class="shell">
       <aside class="sidebar">
         <a class="brand" href="#/">${MARK}<div><div class="brand-name">${esc(DB.settings.teamName)}</div><div class="brand-sub">Training Portal</div></div></a>
@@ -493,7 +503,7 @@
         </header>
         <main class="page" id="page">${DEMO ? `<div class="banner">${ic('info')}<span>You're viewing <b>sample data</b>. Connect your Google Sheet in <code>config.js</code> to use real VAs.</span></div>` : ''}${body}</main>
       </div>
-      <nav class="tabbar" aria-label="Main">${NAV.filter((n) => !n.group).map((n) => link(n, true)).join('')}${link({ id: 'settings', href: '#/settings', label: 'Settings', icon: 'settings' }, true)}</nav>
+      <nav class="tabbar" aria-label="Main">${NAV.flatMap((n) => n.children ? n.children.map((c) => Object.assign({}, c, { icon: c.icon || n.icon, short: c.short || c.label.split(' ')[0] })) : [n]).map((n) => link(n, true)).join('')}${link({ id: 'settings', href: '#/settings', label: 'Settings', icon: 'settings' }, true)}</nav>
     </div>`;
   }
 
@@ -2592,6 +2602,7 @@
     const id = el.dataset.id;
     switch (el.dataset.act) {
       case 'rate': return rateDialog(id, el.dataset.cat);
+      case 'nav-toggle': { e.preventDefault(); const p = el.closest('.nav-parent'); if (p) p.classList.toggle('open'); el.setAttribute('aria-expanded', p && p.classList.contains('open')); return; }
       case 'mx-cat': e.preventDefault(); ui.matrixCat = id; render.keepScroll = false; if (location.hash !== '#/matrix') location.hash = '#/matrix'; else render(); return;
       case 'test-cat': e.preventDefault(); ui.testCat = id; render.keepScroll = false; if (location.hash !== '#/tests') location.hash = '#/tests'; else render(); return;
       case 'qbank-add': return qbankAddDialog();

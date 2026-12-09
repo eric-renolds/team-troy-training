@@ -346,8 +346,18 @@ table.matrix { border-collapse: separate; border-spacing: 0; font-size: 13px; }
 .legend-pct { display: flex; gap: 6px; align-items: center; }
 .legend-pct .score-badge { padding: 2px 8px; font-weight: 600; }
 
-/* Sidebar competency group */
-.nav a.nav-sub { padding-left: 36px; font-size: 13px; }
+/* Sidebar collapsible nav parent */
+.nav-parent { }
+.nav-toggle { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 14px; background: none; border: 0; color: var(--sidebar-ink, #ccc); font: inherit; font-size: 14px; font-weight: 500; cursor: pointer; border-radius: 8px; transition: background .15s; }
+.nav-toggle:hover { background: rgba(255,255,255,.08); }
+.nav-toggle svg:first-child { width: 20px; height: 20px; flex-shrink: 0; }
+.nav-chev { width: 16px; height: 16px; margin-left: auto; opacity: .5; transition: transform .2s; flex-shrink: 0; }
+.nav-parent.open .nav-chev { transform: rotate(90deg); }
+.nav-children { display: none; }
+.nav-parent.open .nav-children { display: block; }
+.nav-child { display: block; padding: 6px 14px 6px 44px; color: var(--sidebar-ink, #ccc); text-decoration: none; font-size: 13px; border-radius: 6px; transition: background .15s; }
+.nav-child:hover { background: rgba(255,255,255,.08); }
+.nav-child[aria-current="page"] { background: rgba(255,255,255,.12); color: #fff; font-weight: 600; }
 
 /* Question bank section */
 .qbank-section { margin-bottom: 20px; }
