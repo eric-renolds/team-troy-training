@@ -342,6 +342,14 @@ table.matrix { border-collapse: separate; border-spacing: 0; font-size: 13px; }
 .matrix tfoot td { position: sticky; bottom: 0; background: var(--surface-2); font-weight: 700; text-align: center; padding: 8px 3px; font-size: 12px; }
 .matrix tfoot .rowhead { background: var(--surface-2); }
 
+/* ---------- Competency view switch ---------- */
+.comp-view-switch { display: flex; align-items: center; gap: 8px; }
+.comp-select { font-weight: 600; font-size: 13px; padding: 6px 28px 6px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface-2); color: var(--ink); cursor: pointer; appearance: none; -webkit-appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23666' stroke-width='2'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 8px center; }
+.comp-select:hover { border-color: var(--line-2); }
+.comp-select:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.legend-pct { display: flex; gap: 6px; align-items: center; }
+.legend-pct .score-badge { padding: 2px 8px; font-weight: 600; }
+
 /* ---------- Profile ---------- */
 .profile-head { display: flex; gap: 20px; align-items: center; padding: 22px 24px; flex-wrap: wrap; }
 .profile-head h1 { font-family: var(--display); font-weight: 400; font-size: 28px; }
