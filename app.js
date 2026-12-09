@@ -217,7 +217,7 @@
   let MEINFO = null; // { name, email, owner }
   let TOKEN = DEMO ? '' : store.get('tt-session') || ''; // portal session (7 days), issued after Google sign-in
   const LOGIN_URL = String(CFG.LOGIN_URL || '').trim();
-  const ui = { teamFilter: 'all', teamQuery: '', teamSort: 'name', trainView: 'board', trainQuery: '', matrixCat: 'overview', openCats: {}, matrixQuery: '', vaTab: 'overview' };
+  const ui = { teamFilter: 'all', teamQuery: '', teamSort: 'name', trainView: 'board', trainQuery: '', matrixCat: 'overview', openCats: {}, matrixQuery: '', vaTab: 'overview', compView: 'skills', testCat: 'overview' };
   let C = null; // derived cache
   let REV = null; // server revision we last loaded (live sync)
 
@@ -236,6 +236,7 @@
     d.forms = d.forms || [];
     d.clients = (d.clients || []).map((c) => Object.assign({ client: '', vaId: '', span: '', shift: '', status: '', pay: '', amount: '', inv: '', paidTill: '', review: '', invoice: '', phone: '', email: '', state: '', tools: '', business: '', signup: '', dcReason: '', created: '' }, c, { notes: Array.isArray(c.notes) ? c.notes : [], history: Array.isArray(c.history) ? c.history : [] })).map((c) => { if (/^\d{4}-\d\d-\d\dT/.test(c.inv)) c.inv = isoDay(new Date(c.inv)); return c; });
     d.responses = d.responses || [];
+    d.testResults = d.testResults || [];
     d.managerList = (d.managerList || d.settings.managers.map((n) => ({ name: n, email: '', owner: false }))).map((m) => Object.assign({ email: '', owner: false }, m));
     return d;
   }
@@ -446,7 +447,7 @@
     { id: 'home', href: '#/', label: 'Home', icon: 'home' },
     { id: 'team', href: '#/team', label: 'Team', icon: 'team' },
     { id: 'training', href: '#/training', label: 'Training', icon: 'training' },
-    { id: 'matrix', href: '#/matrix', label: 'Skill matrix', icon: 'matrix', short: 'Matrix' },
+    { id: 'matrix', href: '#/matrix', label: 'Competency', icon: 'matrix', short: 'Competency' },
     { id: 'notes', href: '#/notes', label: 'Team notes', icon: 'chat', short: 'Notes' },
     { id: 'guides', href: '#/guides', label: 'Guidebooks', icon: 'book', short: 'Guides' },
     { id: 'clients', href: '#/clients', label: 'Clients', icon: 'briefcase' },
@@ -561,7 +562,7 @@
     const tiles = [
       ['#/team', 'team', 'Team', plural(ap.length, 'active VA'), 'gold'],
       ['#/training', 'training', 'Training', `${c.openT.length} active · ${overdue.length ? `<b class="lp-bad">${overdue.length} overdue</b>` : 'all on schedule'}`, 'blue'],
-      ['#/matrix', 'matrix', 'Skill matrix', c.team != null ? `Team average ${one(c.team)} / 10` : 'No ratings yet', 'green'],
+      ['#/matrix', 'matrix', 'Competency', c.team != null ? `Team average ${one(c.team)} / 10` : 'Skill assessment & test scores', 'green'],
       ['#/notes', 'chat', 'Team notes', unread ? `<b class="lp-new">${unread} new</b>` : plural((DB.teamNotes || []).length, 'note'), 'gold'],
       ['#/guides', 'book', 'Guidebooks', 'Skill guides and scripts', 'blue'],
       ['#/clients', 'briefcase', 'Clients', active ? plural(active, 'active client') : 'Who works with whom', 'green'],
@@ -804,7 +805,42 @@
   }
 
   /* ------------------------------------------------------------------ Matrix */
+  /* ---- Test Performance helpers ---- */
+  const TEST_GUIDEBOOKS = () => {
+    const gb = (DB.testResults || []).map((r) => r.guidebook).filter(Boolean);
+    const unique = []; gb.forEach((g) => { if (!unique.includes(g)) unique.push(g); });
+    if (!unique.length) unique.push('Transaction Coordination');
+    return unique.sort();
+  };
+  const testTopics = (guidebook) => {
+    const t = (DB.testResults || []).filter((r) => r.guidebook === guidebook).map((r) => r.topic).filter(Boolean);
+    const unique = []; t.forEach((x) => { if (!unique.includes(x)) unique.push(x); }); return unique.sort();
+  };
+  const testScore = (pid, guidebook) => {
+    const results = (DB.testResults || []).filter((r) => r.personId === pid && r.guidebook === guidebook);
+    if (!results.length) return null;
+    const best = results.reduce((a, b) => (a.score > b.score ? a : b));
+    return best.score;
+  };
+  const testTopicScore = (pid, guidebook, topic) => {
+    const results = (DB.testResults || []).filter((r) => r.personId === pid && r.guidebook === guidebook && r.topic === topic);
+    if (!results.length) return null;
+    const best = results.reduce((a, b) => (a.score > b.score ? a : b));
+    return best.score;
+  };
+  const testTeamAvg = (guidebook) => { const vals = activePeople().map((p) => testScore(p.id, guidebook)).filter((x) => x != null); return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null; };
+  const testTopicTeamAvg = (guidebook, topic) => { const vals = activePeople().map((p) => testTopicScore(p.id, guidebook, topic)).filter((x) => x != null); return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null; };
+  const testOverall = (pid) => { const gb = TEST_GUIDEBOOKS(); const vals = gb.map((g) => testScore(pid, g)).filter((x) => x != null); return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null; };
+  const pctLvl = (v) => (!v && v !== 0 ? 0 : v >= 86 ? 9 : v >= 71 ? 7 : v >= 41 ? 5 : v >= 1 ? 3 : 0);
+  const pctBadge = (v) => v != null ? `<span class="score-badge sc${pctLvl(v)}">${Math.round(v)}%</span>` : `<span class="score-badge sc0">—</span>`;
+
   function pageMatrix() {
+    const isTests = ui.compView === 'tests';
+    if (isTests) return pageTestPerformance();
+    return pageSkillAssessment();
+  }
+
+  function pageSkillAssessment() {
     const c = derive();
     const cats = categories();
     if (ui.matrixCat !== 'overview' && !cats.includes(ui.matrixCat)) ui.matrixCat = 'overview';
@@ -828,9 +864,15 @@
       ? cats.map((k) => `<td><span class="score-badge sc${lvl(teamCat(k))}">${teamCat(k) != null ? one(teamCat(k)) : '0'}</span></td>`).join('') + `<td>${badge(c.team, true)}</td>`
       : skills.map((s) => `<td><span class="score-badge sc${lvl(c.skillAvg[s.name])}">${c.skillAvg[s.name] != null ? one(c.skillAvg[s.name]) : '0'}</span></td>`).join('') + `<td>${badge(teamCat(ui.matrixCat), true)}</td>`;
     const body = `
-      <div class="page-head"><div><h1>Skill matrix</h1><p>${overview ? 'Average level per category. Click a category to see its skills.' : 'Every VA against every skill in this category. Click a cell to update a rating.'}</p></div>
+      <div class="page-head"><div><h1>Competency</h1><p>${overview ? 'Average level per category. Click a category to see its skills.' : 'Every VA against every skill in this category. Click a cell to update a rating.'}</p></div>
         <div class="actions"><div class="legend-10"><span>${SCALE[0].label}</span><span class="ramp">${SCALE.map((s) => `<i class="sc${s.n}" title="${s.n} · ${s.label}: ${s.desc}">${s.n}</i>`).join('')}</span><span>${SCALE[MAX - 1].label}</span></div></div></div>
       <div class="toolbar">
+        <div class="comp-view-switch">
+          <select class="select comp-select" id="comp-view">
+            <option value="skills" selected>Skill Assessment</option>
+            <option value="tests">Test Performance</option>
+          </select>
+        </div>
         <label class="search-field">${ic('search')}<span class="sr-only">Search VAs</span><input class="input" id="mx-q" type="search" placeholder="Filter VAs" value="${esc(ui.matrixQuery)}"></label>
       </div>
       <div class="cat-tabs" role="tablist" aria-label="Category"><button role="tab" aria-selected="${overview}" data-act="mx-cat" data-id="overview">Overview</button>${cats.map((k) => `<button role="tab" aria-selected="${ui.matrixCat === k}" data-act="mx-cat" data-id="${esc(k)}">${esc(k)} <span class="n">${skillsIn(k).length}</span></button>`).join('')}</div>
@@ -839,8 +881,67 @@
         <tfoot><tr><td class="rowhead" style="text-align:left;padding-left:14px">Team average</td>${foot}</tr></tfoot>
       </table></div></section>`;
     return {
-      title: 'Skill matrix', crumbs: overview ? '<b>Skill matrix</b>' : `<a href="#/matrix" data-act="mx-cat" data-id="overview">Skill matrix</a><span>/</span><b>${esc(ui.matrixCat)}</b>`, body,
-      after() { $('#mx-q').addEventListener('change', (e) => { ui.matrixQuery = e.target.value; render(); }); },
+      title: 'Competency', crumbs: overview ? '<b>Competency</b> · Skill Assessment' : `<a href="#/matrix" data-act="mx-cat" data-id="overview">Competency</a><span>/</span><b>${esc(ui.matrixCat)}</b>`, body,
+      after() {
+        $('#mx-q').addEventListener('change', (e) => { ui.matrixQuery = e.target.value; render(); });
+        $('#comp-view').addEventListener('change', (e) => { ui.compView = e.target.value; render(); });
+      },
+    };
+  }
+
+  function pageTestPerformance() {
+    const guidebooks = TEST_GUIDEBOOKS();
+    const overview = ui.testCat === 'overview';
+    if (!overview && !guidebooks.includes(ui.testCat)) ui.testCat = 'overview';
+    const q = ui.matrixQuery.trim().toLowerCase();
+    const people = activePeople().filter((p) => !q || p.name.toLowerCase().includes(q)).sort((a, b) => a.name.localeCompare(b.name));
+    const topics = overview ? [] : testTopics(ui.testCat);
+    const hasData = (DB.testResults || []).length > 0;
+
+    const head = overview
+      ? `<tr><th class="rowhead" style="vertical-align:bottom;padding:10px 14px">VA</th>${guidebooks.map((g) => `<th class="sk"><button class="sk-link" data-act="test-cat" data-id="${esc(g)}" title="Open ${esc(g)}">${esc(g)}</button></th>`).join('')}<th class="cat" style="vertical-align:bottom;text-align:center">OVERALL</th></tr>`
+      : `<tr><th class="rowhead" style="vertical-align:bottom;padding:10px 14px">VA</th>${topics.map((t) => `<th class="sk" title="${esc(t)}">${esc(t)}</th>`).join('')}<th class="cat" style="vertical-align:bottom;text-align:center">Avg</th></tr>`;
+
+    const rows = people.map((p) => {
+      const cells = overview
+        ? guidebooks.map((g) => { const v = testScore(p.id, g); return `<td class="cell"><button class="sc${pctLvl(v)}" data-act="test-cat" data-id="${esc(g)}" aria-label="${esc(p.name)}, ${esc(g)}: ${v != null ? Math.round(v) + '%' : 'not taken'}">${v != null ? Math.round(v) + '%' : '—'}</button></td>`; }).join('')
+        : topics.map((t) => { const v = testTopicScore(p.id, ui.testCat, t); return `<td class="cell"><span class="score-badge sc${pctLvl(v)}">${v != null ? Math.round(v) + '%' : '—'}</span></td>`; }).join('');
+      const avg = overview ? testOverall(p.id) : testScore(p.id, ui.testCat);
+      return `<tr><th class="rowhead" scope="row"><a class="person" href="#/va/${esc(p.id)}" style="text-decoration:none">${avatar(p, 'sm')}<span><span class="nm" style="font-weight:600;display:block">${esc(p.name)}</span><span class="rl">${esc(p.role)}</span></span></a></th>${cells}<td class="cell">${pctBadge(avg)}</td></tr>`;
+    }).join('');
+
+    const foot = overview
+      ? guidebooks.map((g) => { const v = testTeamAvg(g); return `<td>${pctBadge(v)}</td>`; }).join('') + `<td>${pctBadge(people.map((p) => testOverall(p.id)).filter((x) => x != null).reduce((a, b, _, arr) => a + b / arr.length, 0) || null)}</td>`
+      : topics.map((t) => { const v = testTopicTeamAvg(ui.testCat, t); return `<td>${pctBadge(v)}</td>`; }).join('') + `<td>${pctBadge(testTeamAvg(ui.testCat))}</td>`;
+
+    const legendHtml = `<div class="legend-pct"><span class="score-badge sc3" style="font-size:11px">0–40%</span><span class="score-badge sc5" style="font-size:11px">41–70%</span><span class="score-badge sc7" style="font-size:11px">71–85%</span><span class="score-badge sc9" style="font-size:11px">86–100%</span></div>`;
+
+    const emptyMsg = !hasData ? `<section class="card" style="margin-top:16px"><div class="empty"><b>No test results yet</b>Create an exam and assign it to your team. Results will appear here automatically.</div></section>` : '';
+
+    const body = `
+      <div class="page-head"><div><h1>Competency</h1><p>${overview ? 'Best exam score per guidebook. Click a guidebook to see topic-level breakdown.' : `Topic-level scores for ${esc(ui.testCat)}. Best attempt per VA.`}</p></div>
+        <div class="actions">${legendHtml}</div></div>
+      <div class="toolbar">
+        <div class="comp-view-switch">
+          <select class="select comp-select" id="comp-view">
+            <option value="skills">Skill Assessment</option>
+            <option value="tests" selected>Test Performance</option>
+          </select>
+        </div>
+        <label class="search-field">${ic('search')}<span class="sr-only">Search VAs</span><input class="input" id="mx-q" type="search" placeholder="Filter VAs" value="${esc(ui.matrixQuery)}"></label>
+      </div>
+      <div class="cat-tabs" role="tablist" aria-label="Guidebook"><button role="tab" aria-selected="${overview}" data-act="test-cat" data-id="overview">Overview</button>${guidebooks.map((g) => `<button role="tab" aria-selected="${ui.testCat === g}" data-act="test-cat" data-id="${esc(g)}">${esc(g)}</button>`).join('')}</div>
+      ${hasData ? `<section class="card"><div class="matrix-wrap"><table class="matrix ${overview ? 'overview' : ''}">
+        <thead>${head}</thead><tbody>${rows}</tbody>
+        <tfoot><tr><td class="rowhead" style="text-align:left;padding-left:14px">Team average</td>${foot}</tr></tfoot>
+      </table></div></section>` : emptyMsg}`;
+
+    return {
+      title: 'Competency', crumbs: overview ? '<b>Competency</b> · Test Performance' : `<a href="#/matrix" data-act="test-cat" data-id="overview">Competency</a><span>/</span><b>${esc(ui.testCat)}</b>`, body,
+      after() {
+        $('#mx-q').addEventListener('change', (e) => { ui.matrixQuery = e.target.value; render(); });
+        $('#comp-view').addEventListener('change', (e) => { ui.compView = e.target.value; render(); });
+      },
     };
   }
 
@@ -2421,6 +2522,7 @@
     switch (el.dataset.act) {
       case 'rate': return rateDialog(id, el.dataset.cat);
       case 'mx-cat': e.preventDefault(); ui.matrixCat = id; render.keepScroll = false; if (location.hash !== '#/matrix') location.hash = '#/matrix'; else render(); return;
+      case 'test-cat': e.preventDefault(); ui.testCat = id; render.keepScroll = false; if (location.hash !== '#/matrix') location.hash = '#/matrix'; else render(); return;
       case 'assign': return trainingDialog({ traineeId: id });
       case 'assign-as-trainer': return trainingDialog({ trainerId: id });
       case 'new-training': return trainingDialog({});
