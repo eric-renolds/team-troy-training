@@ -1005,9 +1005,19 @@
             const err = validateBank(data);
             if (err) { toast(err, true); return; }
             toast('Uploading ' + data.length + ' questions…');
-            save('saveQuestionBank', { bank: { name, questions: data } }, () => {
-              DB.questionBanks.push({ id: 'pending', name, count: data.length, added: new Date().toISOString() });
-            }, name + ': ' + data.length + ' questions uploaded');
+            const dlg = document.querySelector('dialog[open]');
+            const submitBtn = dlg && dlg.querySelector('button[type="submit"], .btn-primary');
+            if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = 'Uploading…'; }
+            api('saveQuestionBank', { bank: { name, questions: data } }).then(j => {
+              if (dlg) dlg.close();
+              DB.questionBanks.push({ id: j.result?.id || 'new', name, count: data.length, added: new Date().toISOString() });
+              invalidate(); render();
+              toast(name + ': ' + data.length + ' questions uploaded');
+              load().then(() => render()).catch(() => {});
+            }).catch(err2 => {
+              if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = 'Upload'; }
+              toast('Upload failed: ' + err2.message, true);
+            });
           } catch(e) { toast('Invalid JSON file: ' + e.message, true); }
         };
         reader.readAsText(file);
