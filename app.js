@@ -239,7 +239,7 @@
     d.clients = (d.clients || []).map((c) => Object.assign({ client: '', vaId: '', span: '', shift: '', status: '', pay: '', amount: '', inv: '', paidTill: '', review: '', invoice: '', phone: '', email: '', state: '', tools: '', business: '', signup: '', dcReason: '', created: '' }, c, { notes: Array.isArray(c.notes) ? c.notes : [], history: Array.isArray(c.history) ? c.history : [] })).map((c) => { if (/^\d{4}-\d\d-\d\dT/.test(c.inv)) c.inv = isoDay(new Date(c.inv)); return c; });
     d.responses = d.responses || [];
     d.testResults = d.testResults || [];
-    d.questionBanks = loadBanks();
+    d.questionBanks = d.questionBanks || [];
     d.managerList = (d.managerList || d.settings.managers.map((n) => ({ name: n, email: '', owner: false }))).map((m) => Object.assign({ email: '', owner: false }, m));
     return d;
   }
@@ -857,9 +857,10 @@
     {"s":"Topic Name","t":"recall","d":"easy","p":1,"q":"What is the example question stem?","o":["Correct answer goes first","Wrong answer option B","Wrong answer option C","Wrong answer option D"],"e":"Explanation of why the correct answer is right and the others are wrong. (p1)."},
     {"s":"Topic Name","t":"applied","d":"medium","p":2,"q":"In this scenario, what should the VA do?","o":["The correct action to take","A plausible but incorrect action","Another plausible but incorrect action","A long, convincing wrong answer that looks correct but misinterprets the guidebook rule (p2)."],"e":"The correct action follows the guidebook because... The trap option misreads the rule by... (p2).","trap":true}
   ];
-  const bankKey = () => 'tt-qbanks|' + (CFG.API_URL || 'demo');
-  const loadBanks = () => { try { return JSON.parse(store.get(bankKey()) || '[]'); } catch(e) { return []; } };
-  const saveBanks = (banks) => { store.set(bankKey(), JSON.stringify(banks)); DB.questionBanks = banks; };
+  /* Question banks: stored server-side via Code.gs (PropertiesService + sheet).
+     loadBanks fetches metadata from getAll; full question data is fetched on demand. */
+  const loadBanks = () => DB.questionBanks || [];
+  const bankCache = {};
 
   function validateBank(data) {
     if (!Array.isArray(data)) return 'File must be a JSON array of question objects.';
@@ -930,11 +931,9 @@
 
     /* Question banks list */
     const bankCards = banks.length ? banks.map((b) => {
-      const topicSet = new Set(b.questions.map((q) => q.s));
-      const trapCount = b.questions.filter((q) => q.trap).length;
       return `<li class="qbank-item">
         <div class="qbank-info"><span class="qbank-name">${esc(b.name)}</span>
-          <span class="qbank-meta">${b.questions.length} questions · ${topicSet.size} topics · ${trapCount} traps · added ${fmt(b.added, { day: 'numeric', month: 'short' })}</span></div>
+          <span class="qbank-meta">${b.count || 0} questions · added ${fmt(b.added, { day: 'numeric', month: 'short' })}</span></div>
         <div class="qbank-actions"><button class="btn btn-sm" data-act="qbank-view" data-id="${esc(b.id)}">${ic('eye')}View</button><button class="btn btn-sm btn-ghost btn-danger" data-act="qbank-del" data-id="${esc(b.id)}">${ic('trash')}Remove</button></div></li>`;
     }).join('') : '';
 
@@ -1005,15 +1004,14 @@
             const data = JSON.parse(reader.result);
             const err = validateBank(data);
             if (err) { toast(err, true); return; }
-            const banks = loadBanks();
-            if (banks.find((b) => b.name === name)) { toast(`A bank named "${name}" already exists`, true); return; }
-            banks.push({ id: 'qb' + uid(), name, questions: data, added: new Date().toISOString(), count: data.length });
-            saveBanks(banks);
-            toast(`${name}: ${data.length} questions uploaded`);
-            render();
+            toast('Uploading ' + data.length + ' questions…');
+            save('saveQuestionBank', { bank: { name, questions: data } }, () => {
+              DB.questionBanks.push({ id: 'pending', name, count: data.length, added: new Date().toISOString() });
+            }, name + ': ' + data.length + ' questions uploaded');
           } catch(e) { toast('Invalid JSON file: ' + e.message, true); }
         };
         reader.readAsText(file);
+        return false; // keep modal open during upload
       },
     });
   }
@@ -1043,9 +1041,25 @@
   }
 
   function pageQBankViewer(bankId) {
-    const bank = (DB.questionBanks || []).find((b) => b.id === bankId);
-    if (!bank) return { title: 'Not found', crumbs: '<a href="#/tests">Test Performance</a><span>/</span><b>Not found</b>', body: '<section class="card"><div class="empty"><b>Question bank not found</b></div></section>' };
+    const bankMeta = (DB.questionBanks || []).find((b) => b.id === bankId);
+    if (!bankMeta) return { title: 'Not found', crumbs: '<a href="#/tests">Test Performance</a><span>/</span><b>Not found</b>', body: '<section class="card"><div class="empty"><b>Question bank not found</b></div></section>' };
 
+    // Fetch question data on demand (cached after first load)
+    if (!bankCache[bankId]) {
+      if (!bankCache['_loading_' + bankId]) {
+        bankCache['_loading_' + bankId] = true;
+        api('getQuestionBanks').then((j) => {
+          // getQuestionBanks returns metadata; we need to fetch actual questions via getQuestionBankData
+          return api('getQuestionBankData', { id: bankId });
+        }).then((j) => {
+          if (j.ok && j.questions) { bankCache[bankId] = j.questions; delete bankCache['_loading_' + bankId]; render(); }
+          else { delete bankCache['_loading_' + bankId]; toast('Could not load questions', true); }
+        }).catch(() => { delete bankCache['_loading_' + bankId]; toast('Could not load questions', true); });
+      }
+      return { title: bankMeta.name, crumbs: `<a href="#/tests">Test Performance</a><span>/</span><b>${esc(bankMeta.name)}</b>`, body: '<section class="card"><div class="empty"><span class="spin-sm"></span> Loading ' + esc(bankMeta.name) + ' questions…</div></section>' };
+    }
+
+    const bank = { name: bankMeta.name, questions: bankCache[bankId] };
     const allQs = bank.questions;
     const PER_PAGE = 25;
 
@@ -2724,7 +2738,7 @@
       case 'qbank-add': return qbankAddDialog();
       case 'qbank-example': return qbankDownloadExample();
       case 'qbank-view': location.hash = '#/tests/view/' + id; return;
-      case 'qbank-del': { if (!confirm('Remove this question bank? Existing exam results will not be deleted.')) return; const banks = loadBanks().filter((b) => b.id !== id); saveBanks(banks); toast('Question bank removed'); render(); return; }
+      case 'qbank-del': { if (!confirm('Remove this question bank? Existing exam results will not be deleted.')) return; save('deleteQuestionBank', { id }, () => { DB.questionBanks = DB.questionBanks.filter((b) => b.id !== id); }, 'Question bank removed'); return; }
       case 'qv-page': { e.preventDefault(); ui.qvPage = Number(id) || 1; render.keepScroll = false; render(); return; }
       case 'qv-filter-diff': { e.preventDefault(); ui.qvDiff = ui.qvDiff === id ? '' : id; ui.qvPage = 1; render(); return; }
       case 'qv-filter-type': { e.preventDefault(); ui.qvType = ui.qvType === id ? '' : id; ui.qvPage = 1; render(); return; }

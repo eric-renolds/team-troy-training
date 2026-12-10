@@ -39,6 +39,7 @@ const TABS = {
   forms: { name: 'Forms', headers: ['ID', 'Title', 'Description', 'Schema', 'Status', 'Audience', 'Due', 'Created', 'Created by', 'Launched', 'Updated'] },
   responses: { name: 'Form Responses', headers: ['ID', 'Form ID', 'Person ID', 'Person', 'Answers', 'Submitted', 'Updated'] },
   docs: { name: 'Documents', headers: ['ID', 'Title', 'Group', 'Audience', 'File ID', 'File name', 'Type', 'Size', 'Pages', 'Key', 'Order', 'Uploaded', 'Uploaded by'] },
+  qbanks: { name: 'Question Banks', headers: ['ID', 'Name', 'Count', 'Added', 'Added by'] },
 };
 
 const STANDARD_SKILLS = [
@@ -150,6 +151,8 @@ function doPost(e) {
     if (req.action === 'markNotesRead') { setNotesRead_(me, req.at); return json_({ ok: true }); }
     if (req.action === 'rev') return json_({ ok: true, rev: rev_() });
     if (req.action === 'getDoc') return json_({ ok: true, doc: getDoc_(req.id, me) });
+    if (req.action === 'getQuestionBanks') return json_({ ok: true, banks: getQuestionBanks_(), rev: rev_() });
+    if (req.action === 'getQuestionBankData') { var qbd = getQuestionBankData_(req.id); if (!qbd) return json_({ ok: false, error: 'Question bank not found' }); return json_({ ok: true, questions: qbd }); }
     const lock = LockService.getScriptLock();
     lock.waitLock(20000);
     let result = null;
@@ -184,6 +187,8 @@ function doPost(e) {
         case 'uploadDoc': uploadDoc_(req.doc || {}, me); break;
         case 'saveDoc': saveDoc_(req.doc || {}); break;
         case 'deleteDoc': deleteDoc_(req.id); break;
+        case 'saveQuestionBank': result = saveQuestionBank_(req.bank || {}, me); break;
+        case 'deleteQuestionBank': deleteQuestionBank_(req.id); break;
         default: return json_({ ok: false, error: 'Unknown action' });
       }
       bumpRev_(me.name);
@@ -313,6 +318,7 @@ function getAll_() {
     notes: read_('notes').map((n) => ({ id: n.ID, personId: n['Person ID'], ts: n.Date, type: n.Type || 'Note', text: n.Note, manager: n.Manager })),
     teamNotes: read_('teamNotes').map((n) => ({ id: n.ID, ts: n.Date, manager: n.Manager, text: n.Note, pinned: String(n.Pinned || '').toUpperCase() === 'Y', edited: n.Edited })),
     docs: listDocs_('manager'),
+    questionBanks: getQuestionBanks_(),
     forms: readForms_(),
     responses: readResponses_(),
     managerList: readManagers_().map((m) => ({ name: m.name, email: m.email, owner: !!m.email && m.email === ownerEmail_() })),
@@ -878,4 +884,42 @@ function setNotesRead_(me, at) {
     }
     sh.appendRow(row);
   } finally { lock.releaseLock(); }
+}
+
+/* ============================== question banks ============================== */
+// Question banks are stored in PropertiesService (up to 500KB each).
+// Metadata (name, count, date) goes in the "Question Banks" sheet tab.
+// The actual question JSON goes in script properties keyed by bank ID.
+// Only managers can read or write them — VAs never get this data.
+
+function getQuestionBanks_() {
+  return read_('qbanks').map(function(r) {
+    return { id: r.ID, name: r.Name, count: Number(r.Count) || 0, added: r.Added, addedBy: r['Added by'] };
+  });
+}
+
+function getQuestionBankData_(bankId) {
+  var data = PropertiesService.getScriptProperties().getProperty('qbank_' + bankId);
+  if (!data) return null;
+  return JSON.parse(data);
+}
+
+function saveQuestionBank_(bank, me) {
+  var name = String(bank.name || '').trim();
+  if (!name) throw new Error('Enter a bank name');
+  if (!bank.questions || !bank.questions.length) throw new Error('No questions provided');
+  var existing = read_('qbanks').find(function(r) { return r.Name === name; });
+  if (existing && (!bank.id || existing.ID !== bank.id)) throw new Error('A bank named "' + name + '" already exists');
+  var bankId = bank.id || id_('qb');
+  var questionsJson = JSON.stringify(bank.questions);
+  if (questionsJson.length > 500000) throw new Error('Question bank is too large (500KB limit). Split it into smaller banks.');
+  PropertiesService.getScriptProperties().setProperty('qbank_' + bankId, questionsJson);
+  upsert_('qbanks', 'ID', { ID: bankId, Name: name, Count: String(bank.questions.length), Added: bank.added || new Date().toISOString(), 'Added by': me.name });
+  return { id: bankId, count: bank.questions.length };
+}
+
+function deleteQuestionBank_(bankId) {
+  if (!bankId) throw new Error('Missing bank ID');
+  PropertiesService.getScriptProperties().deleteProperty('qbank_' + bankId);
+  deleteWhere_('qbanks', 'ID', bankId);
 }
